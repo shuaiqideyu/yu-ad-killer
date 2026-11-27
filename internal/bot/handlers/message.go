@@ -20,6 +20,11 @@ const (
 	repeatedAdWindow    = 10 * time.Second
 	repeatedAdThreshold = 3
 
+	// 讨论组里关联频道自动转发的占位发送者，以及以频道身份发言的 @Channel_Bot。
+	// 这两个号全站共用，不能当成员处罚。
+	telegramServiceUserID = 777000
+	telegramChannelBotID  = 136817688
+
 	userSpamWindow        = 5 * time.Second
 	userSpamThreshold     = 5
 	userWaterThreshold    = 5
@@ -83,6 +88,25 @@ func messageHasTGChatLink(message *telego.Message) bool {
 	return false
 }
 
+// isChannelVoiceMessage 判断消息是不是频道自己的发言。
+// 关联频道同步到讨论组时 is_automatic_forward 为真，from 通常是 777000。
+// 管理员以频道身份在群里发言时 sender_chat 是频道，from 通常是 @Channel_Bot。
+func isChannelVoiceMessage(message *telego.Message) bool {
+	if message == nil {
+		return false
+	}
+	if message.IsAutomaticForward {
+		return true
+	}
+	if sc := message.SenderChat; sc != nil && sc.Type == telego.ChatTypeChannel && sc.ID != message.Chat.ID {
+		return true
+	}
+	if message.From != nil && (message.From.ID == telegramServiceUserID || message.From.ID == telegramChannelBotID) {
+		return true
+	}
+	return false
+}
+
 // HandleMessage 处理普通消息（包括所有类型：文字、贴纸、图片、视频等）
 func (h *Handler) HandleMessage(message *telego.Message) {
 	if message.From == nil {
@@ -98,6 +122,11 @@ func (h *Handler) HandleMessage(message *telego.Message) {
 	// 这里提前对新成员做昵称/简介检测, 不必等其发出第一条消息
 	if len(message.NewChatMembers) > 0 {
 		h.handleNewChatMembers(message)
+		return
+	}
+
+	// 关联频道同步进讨论组，或以频道身份发言。from 是占位号，不是广告号。
+	if isChannelVoiceMessage(message) {
 		return
 	}
 
@@ -1271,7 +1300,7 @@ func (h *Handler) nonAdminBotAction() models.NonAdminBotAction {
 // checkForwardBurst 同一用户在短时间内连续转发满 4 条时永久禁言。
 //
 // 多选转发会几乎同时出现。按消息发送时间聚成 2 秒窗口，满 4 条就删掉这些转发并禁言。
-// 编辑、频道同步到讨论组的自动转发不计数。本 Bot 的检测开关关闭时不计数。管理员与白名单在调用前已跳过。
+// 编辑过的转发不计数。关联频道的自动转发在入口已跳过。本 Bot 的检测开关关闭时不计数。管理员与白名单在调用前已跳过。
 // 返回 true 表示本条已纳入一次处罚，调用方不再继续检测。
 func (h *Handler) checkForwardBurst(message *telego.Message) bool {
 	if message == nil || message.From == nil || message.ForwardOrigin == nil {

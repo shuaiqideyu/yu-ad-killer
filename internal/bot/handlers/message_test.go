@@ -10,6 +10,33 @@ import (
 	"github.com/mymmrac/telego"
 )
 
+func TestIsChannelVoiceMessage(t *testing.T) {
+	group := telego.Chat{ID: -1001, Type: telego.ChatTypeSupergroup}
+	channel := &telego.Chat{ID: -1002, Type: telego.ChatTypeChannel}
+	cases := []struct {
+		name string
+		msg  *telego.Message
+		want bool
+	}{
+		{"空消息", nil, false},
+		{"普通成员", &telego.Message{Chat: group, From: &telego.User{ID: 42}}, false},
+		{"关联频道自动转发", &telego.Message{Chat: group, From: &telego.User{ID: telegramServiceUserID, FirstName: "Telegram"}, IsAutomaticForward: true, SenderChat: channel}, true},
+		{"只带自动转发标记", &telego.Message{Chat: group, From: &telego.User{ID: 42}, IsAutomaticForward: true}, true},
+		{"以频道身份发言", &telego.Message{Chat: group, From: &telego.User{ID: telegramChannelBotID, IsBot: true, Username: "Channel_Bot"}, SenderChat: channel}, true},
+		{"匿名管理员", &telego.Message{Chat: group, From: &telego.User{ID: 1087968824, IsBot: true}, SenderChat: &telego.Chat{ID: group.ID, Type: telego.ChatTypeSupergroup}}, false},
+		{"占位号 777000", &telego.Message{Chat: group, From: &telego.User{ID: telegramServiceUserID}}, true},
+		{"占位号 Channel_Bot", &telego.Message{Chat: group, From: &telego.User{ID: telegramChannelBotID, IsBot: true}}, true},
+		{"其他机器人", &telego.Message{Chat: group, From: &telego.User{ID: 99, IsBot: true}}, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := isChannelVoiceMessage(c.msg); got != c.want {
+				t.Fatalf("isChannelVoiceMessage(%s)=%v, 期望 %v", c.name, got, c.want)
+			}
+		})
+	}
+}
+
 func TestParseTgUserIDFromURL(t *testing.T) {
 	cases := []struct {
 		in     string
