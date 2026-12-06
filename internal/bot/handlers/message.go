@@ -21,11 +21,6 @@ const (
 	repeatedAdWindow    = 10 * time.Second
 	repeatedAdThreshold = 3
 
-	// 不同人在短时间内发送同一段较长文字，视为同一条广告换号重发。
-	copiedAdWindow   = 60 * time.Second
-	copiedAdMinRunes = 16
-	copiedAdUsers    = 2
-
 	// 引用旧广告时，自己只补很短的一句，也算把广告又带出来。
 	quoteRelayMaxRunes = 6
 
@@ -224,11 +219,6 @@ func (h *Handler) HandleMessage(message *telego.Message) {
 
 	// 10秒内重复发送3条完全相同且包含 @ 的消息,按协议广告号批量永久禁言并清理消息。
 	if h.checkRepeatedAd(message) {
-		return
-	}
-
-	// 不同账号短时间发送同一段长广告。
-	if h.checkCopiedAd(message) {
 		return
 	}
 
@@ -869,82 +859,6 @@ func (h *Handler) checkRepeatedAd(message *telego.Message) bool {
 	return true
 }
 
-func (h *Handler) checkCopiedAd(message *telego.Message) bool {
-	if message == nil || message.From == nil || h.banService == nil {
-		return false
-	}
-	text := strings.TrimSpace(h.extractMessageText(message))
-	if utf8.RuneCountInString(text) < copiedAdMinRunes {
-		return false
-	}
-
-	now := time.Now()
-	key := repeatedAdKey{ChatID: message.Chat.ID, Text: utils.KeywordFold(text)}
-	current := repeatedAdMessage{UserID: message.From.ID, MessageID: message.MessageID, SentAt: now}
-
-	h.copiedAdMu.Lock()
-	next, triggered := nextCopiedAd(h.copiedAdMessages[key], current, now.Add(-copiedAdWindow))
-	if len(next) == 0 {
-		delete(h.copiedAdMessages, key)
-	} else {
-		h.copiedAdMessages[key] = next
-	}
-	h.copiedAdMu.Unlock()
-	if len(triggered) == 0 {
-		return false
-	}
-
-	seen := make(map[int64]struct{}, len(triggered))
-	for _, msg := range triggered {
-		if _, ok := seen[msg.UserID]; ok {
-			if err := h.banService.DeleteMessage(message.Chat.ID, msg.MessageID); err != nil {
-				log.Printf("[广告检测] 删除连发广告失败: chat=%d message=%d err=%v", message.Chat.ID, msg.MessageID, err)
-			}
-			continue
-		}
-		seen[msg.UserID] = struct{}{}
-		if err := h.banService.BanUser(
-			message.Chat.ID, msg.UserID, models.BanTypeMsg,
-			"换号连发同一条广告", "", text, 0, msg.MessageID, false,
-		); err != nil {
-			log.Printf("[广告检测] 连发广告拉黑失败: chat=%d user=%d err=%v", message.Chat.ID, msg.UserID, err)
-		}
-	}
-	log.Printf("[广告检测] 群 %d 换号连发同一条广告,已处理 %d 人", message.Chat.ID, len(seen))
-	return true
-}
-
-func nextCopiedAd(history []repeatedAdMessage, current repeatedAdMessage, cutoff time.Time) (next, triggered []repeatedAdMessage) {
-	for _, msg := range history {
-		if msg.MessageID == current.MessageID {
-			return history, nil
-		}
-	}
-	next = make([]repeatedAdMessage, 0, len(history)+1)
-	for _, msg := range history {
-		if msg.SentAt.After(cutoff) {
-			next = append(next, msg)
-		}
-	}
-	next = append(next, current)
-
-	users := make(map[int64]struct{}, len(next))
-	for _, msg := range next {
-		users[msg.UserID] = struct{}{}
-	}
-	if len(users) < copiedAdUsers {
-		return next, nil
-	}
-	for i := range next {
-		if next[i].Handled {
-			continue
-		}
-		next[i].Handled = true
-		triggered = append(triggered, next[i])
-	}
-	return next, triggered
-}
-
 func quotedTexts(message *telego.Message) []string {
 	if message == nil {
 		return nil
@@ -1036,23 +950,6 @@ func (h *Handler) cleanRepeatedAdMessages() {
 				h.repeatedAdMessages[key] = filtered
 			}
 			h.repeatedAdMu.Unlock()
-
-			copiedCutoff := time.Now().Add(-copiedAdWindow)
-			h.copiedAdMu.Lock()
-			for key, messages := range h.copiedAdMessages {
-				filtered := messages[:0]
-				for _, msg := range messages {
-					if msg.SentAt.After(copiedCutoff) {
-						filtered = append(filtered, msg)
-					}
-				}
-				if len(filtered) == 0 {
-					delete(h.copiedAdMessages, key)
-					continue
-				}
-				h.copiedAdMessages[key] = filtered
-			}
-			h.copiedAdMu.Unlock()
 		case <-h.stopCh:
 			return
 		}

@@ -341,9 +341,9 @@ func TestDuplicateWhitelistMatchSemantics(t *testing.T) {
 }
 
 func TestMatchingBuiltinRules(t *testing.T) {
-	hits := matchingBuiltinRules("连发")
-	if len(hits) != 1 || hits[0].name != "换号连发同一条广告" {
-		t.Fatalf("连发 = %#v", hits)
+	hits := matchingBuiltinRules("字母o")
+	if len(hits) != 1 || hits[0].name != "金额用字母o代替0" {
+		t.Fatalf("字母o = %#v", hits)
 	}
 	if len(matchingBuiltinRules("没有这种词")) != 0 {
 		t.Fatal("无关查询不应命中自动规则")
@@ -377,26 +377,6 @@ func TestQuotedTextsAndShortRelay(t *testing.T) {
 	}
 	if shortAdRelay("这个人在发广告大家别信") {
 		t.Fatal("写长的回复不应跟着拉黑")
-	}
-}
-
-func TestNextCopiedAdRequiresTwoUsers(t *testing.T) {
-	now := time.Now()
-	cutoff := now.Add(-copiedAdWindow)
-	first := repeatedAdMessage{UserID: 1, MessageID: 10, SentAt: now}
-	next, triggered := nextCopiedAd(nil, first, cutoff)
-	if len(next) != 1 || len(triggered) != 0 {
-		t.Fatalf("单人 = %d %d", len(next), len(triggered))
-	}
-	second := repeatedAdMessage{UserID: 2, MessageID: 11, SentAt: now}
-	next, triggered = nextCopiedAd(next, second, cutoff)
-	if len(triggered) != 2 {
-		t.Fatalf("两人应一起处理, got %d", len(triggered))
-	}
-	third := repeatedAdMessage{UserID: 1, MessageID: 12, SentAt: now}
-	_, triggered = nextCopiedAd(next, third, cutoff)
-	if len(triggered) != 1 || triggered[0].MessageID != 12 {
-		t.Fatalf("已处理过的不再重复, got %#v", triggered)
 	}
 }
 
