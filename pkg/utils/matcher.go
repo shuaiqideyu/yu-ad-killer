@@ -48,6 +48,16 @@ func MatchKeyword(text string, keywords []string) (bool, string) {
 	return false, ""
 }
 
+// KeywordContains 判断词条里是否含有查询词。比较前先折叠，大小写、全角和简繁算同一个。
+func KeywordContains(word, query string) bool {
+	q := strings.TrimSpace(query)
+	w := strings.TrimSpace(word)
+	if q == "" || w == "" {
+		return false
+	}
+	return strings.Contains(KeywordFold(w), KeywordFold(q))
+}
+
 // KeywordMatches 用已经折好的正文和词比较。词尾 * 走顺序匹配，其余走包含。
 func KeywordMatches(foldedText, foldedKeyword string) bool {
 	if foldedText == "" || foldedKeyword == "" {

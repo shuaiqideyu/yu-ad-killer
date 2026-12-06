@@ -175,8 +175,12 @@ func (s *KeywordService) DeleteKeyword(id int64) error {
 		return fmt.Errorf("从数据库删除关键词失败: %w", err)
 	}
 
-	// 从缓存删除
-	if err := s.cache.RemoveKeyword(string(kw.Type), kw.Word); err != nil {
+	// 从缓存删除。水群白名单不在检测词表里。
+	if string(kw.Type) == string(models.KeywordTypeDupWhite) {
+		if err := s.cache.RemoveDuplicateWhitelistKeyword(kw.Word); err != nil {
+			log.Printf("[关键词服务] 从缓存删除白名单关键词失败: %v", err)
+		}
+	} else if err := s.cache.RemoveKeyword(string(kw.Type), kw.Word); err != nil {
 		log.Printf("[关键词服务] 从缓存删除关键词失败: %v", err)
 	}
 

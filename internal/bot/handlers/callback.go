@@ -58,6 +58,15 @@ func (h *Handler) HandleCallback(query *telego.CallbackQuery) {
 		return
 	}
 
+	if strings.HasPrefix(data, "sod:") {
+		h.handleKeywordSearchDelete(query)
+		return
+	}
+	if strings.HasPrefix(data, "sop:") {
+		h.handleKeywordSearchPage(query)
+		return
+	}
+
 	if strings.HasPrefix(data, "del_no_") {
 		h.handleDeleteDuplicateWhitelist(query)
 		return
@@ -310,6 +319,65 @@ func (h *Handler) handleDeleteKeyword(query *telego.CallbackQuery) {
 		CallbackQueryID: query.ID,
 		Text:            "✅ 已删除",
 	})
+}
+
+func (h *Handler) handleKeywordSearchDelete(query *telego.CallbackQuery) {
+	rest := strings.TrimPrefix(query.Data, "sod:")
+	idStr, searchQuery, _ := strings.Cut(rest, "\x1f")
+	keywordID, err := strconv.ParseInt(idStr, 10, 64)
+	if err != nil || query.Message == nil {
+		h.bot.AnswerCallbackQuery(context.Background(), &telego.AnswerCallbackQueryParams{
+			CallbackQueryID: query.ID,
+			Text:            "❌ 参数错误",
+			ShowAlert:       true,
+		})
+		return
+	}
+	kw, _ := h.keywordRepo.GetByID(keywordID)
+	if err := h.keywordSvc.DeleteKeyword(keywordID); err != nil {
+		log.Printf("[Callback] /so 删除失败: id=%d err=%v", keywordID, err)
+		h.bot.AnswerCallbackQuery(context.Background(), &telego.AnswerCallbackQueryParams{
+			CallbackQueryID: query.ID,
+			Text:            "❌ 删除失败",
+			ShowAlert:       true,
+		})
+		return
+	}
+	if kw != nil && h.registry != nil {
+		go h.registry.SyncKeywordDelete(string(kw.Type), kw.Word)
+	}
+	if searchQuery != "" {
+		if err := h.renderKeywordSearch(query.Message.GetChat().ID, query.Message.GetMessageID(), searchQuery, 1); err != nil {
+			log.Printf("[Callback] /so 刷新失败: err=%v", err)
+		}
+	}
+	h.bot.AnswerCallbackQuery(context.Background(), &telego.AnswerCallbackQueryParams{
+		CallbackQueryID: query.ID,
+		Text:            "✅ 已删除",
+	})
+}
+
+func (h *Handler) handleKeywordSearchPage(query *telego.CallbackQuery) {
+	rest := strings.TrimPrefix(query.Data, "sop:")
+	pageStr, searchQuery, ok := strings.Cut(rest, "\x1f")
+	page, err := strconv.Atoi(pageStr)
+	if !ok || err != nil || page < 1 || query.Message == nil {
+		h.bot.AnswerCallbackQuery(context.Background(), &telego.AnswerCallbackQueryParams{
+			CallbackQueryID: query.ID,
+			Text:            "❌ 参数错误",
+		})
+		return
+	}
+	if err := h.renderKeywordSearch(query.Message.GetChat().ID, query.Message.GetMessageID(), searchQuery, page); err != nil {
+		log.Printf("[Callback] /so 翻页失败: err=%v", err)
+		h.bot.AnswerCallbackQuery(context.Background(), &telego.AnswerCallbackQueryParams{
+			CallbackQueryID: query.ID,
+			Text:            "翻页失败",
+			ShowAlert:       true,
+		})
+		return
+	}
+	h.bot.AnswerCallbackQuery(context.Background(), &telego.AnswerCallbackQueryParams{CallbackQueryID: query.ID})
 }
 
 // handleKeywordAction 处理关键词操作

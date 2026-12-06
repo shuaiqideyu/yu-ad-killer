@@ -352,7 +352,7 @@ func (r *BotRuntime) Stop() {
 func (r *BotRuntime) registerHandlers(bh *th.BotHandler) {
 	commands := []string{
 		"start", "f", "t", "lh", "unlh", "jy", "unjy", "un",
-		"name", "bio", "msg", "no", "z", "q",
+		"name", "bio", "msg", "no", "z", "q", "s", "so",
 		"unname", "unbio", "unmsg", "unno", "unz", "unq",
 		"admin", "reload", "add", "cancel",
 	}

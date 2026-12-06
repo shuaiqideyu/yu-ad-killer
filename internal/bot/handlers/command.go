@@ -79,6 +79,8 @@ func (h *Handler) HandleCommand(message *telego.Message) {
 		h.handleForwardKeywordCommand(message, args)
 	case "q":
 		h.handleInviteKeywordCommand(message, args)
+	case "s", "so":
+		h.handleKeywordSearch(message, args)
 	case "unname", "unbio", "unmsg", "unq", "unz", "unno":
 		h.handleRemoveKeywordCommand(message, args, strings.ToLower(cmd))
 	case "admin":
@@ -1706,6 +1708,180 @@ func (h *Handler) handleDuplicateWhitelistPage(query *telego.CallbackQuery) {
 	}
 	h.renderDuplicateWhitelistPage(query, page)
 	h.bot.AnswerCallbackQuery(context.Background(), &telego.AnswerCallbackQueryParams{CallbackQueryID: query.ID})
+}
+
+// handleKeywordSearch 在全部关键词里查找，点按钮删除。
+// /so yu 与 /s yu 相同。
+func (h *Handler) handleKeywordSearch(message *telego.Message, args []string) {
+	if message.From == nil || !h.IsAdmin(message.From.ID) {
+		return
+	}
+	if !h.requireWorkGroup(message) {
+		return
+	}
+	query := strings.TrimSpace(strings.Join(args, " "))
+	if query == "" {
+		h.notifySvc.SendMessage(message.Chat.ID, "用法: /so &lt;词&gt;\n\n在昵称、简介、消息、群名、转发来源、水群白名单里查找。点一下删除")
+		return
+	}
+	if err := h.renderKeywordSearch(message.Chat.ID, 0, query, 1); err != nil {
+		log.Printf("[处理器] /so 查找失败: query=%s err=%v", query, err)
+		h.notifySvc.SendMessage(message.Chat.ID, "❌ 查找失败，请稍后再试")
+	}
+}
+
+const keywordSearchPageSize = 8
+
+func keywordSearchLabel(t models.KeywordType) string {
+	switch t {
+	case models.KeywordTypeName:
+		return "昵称"
+	case models.KeywordTypeBio:
+		return "简介"
+	case models.KeywordTypeMsg:
+		return "消息"
+	case models.KeywordTypeInvite:
+		return "群名"
+	case models.KeywordTypeForward:
+		return "转发"
+	case models.KeywordTypeDupWhite:
+		return "水群白名单"
+	default:
+		return string(t)
+	}
+}
+
+func trimRunes(s string, n int) string {
+	r := []rune(s)
+	if n <= 0 || len(r) <= n {
+		return s
+	}
+	return string(r[:n]) + "…"
+}
+
+func (h *Handler) keywordSearchHits(query string) ([]models.Keyword, error) {
+	all, err := h.keywordSvc.GetAllKeywords()
+	if err != nil {
+		return nil, err
+	}
+	rank := map[models.KeywordType]int{
+		models.KeywordTypeName:     0,
+		models.KeywordTypeBio:      1,
+		models.KeywordTypeMsg:      2,
+		models.KeywordTypeInvite:   3,
+		models.KeywordTypeForward:  4,
+		models.KeywordTypeDupWhite: 5,
+	}
+	hits := make([]models.Keyword, 0)
+	for _, kw := range all {
+		if utils.KeywordContains(kw.Word, query) {
+			hits = append(hits, kw)
+		}
+	}
+	sort.Slice(hits, func(i, j int) bool {
+		ri, rj := rank[models.KeywordType(hits[i].Type)], rank[models.KeywordType(hits[j].Type)]
+		if ri != rj {
+			return ri < rj
+		}
+		return hits[i].ID < hits[j].ID
+	})
+	return hits, nil
+}
+
+func keywordSearchCallback(page int, query string) string {
+	query = strings.ReplaceAll(query, "\x1f", "")
+	data := fmt.Sprintf("sop:%d\x1f%s", page, query)
+	if len(data) > 64 {
+		return ""
+	}
+	return data
+}
+
+func keywordSearchDeleteData(id int64, query string) string {
+	query = strings.ReplaceAll(query, "\x1f", "")
+	data := fmt.Sprintf("sod:%d\x1f%s", id, query)
+	if len(data) > 64 {
+		return fmt.Sprintf("sod:%d", id)
+	}
+	return data
+}
+
+func (h *Handler) renderKeywordSearch(chatID int64, messageID int, query string, page int) error {
+	hits, err := h.keywordSearchHits(query)
+	if err != nil {
+		return err
+	}
+	if page < 1 {
+		page = 1
+	}
+	text := fmt.Sprintf("查找 <code>%s</code>\n", htmlEscape(query))
+	var keyboard *telego.InlineKeyboardMarkup
+	if len(hits) == 0 {
+		text += "没有这条关键词"
+	} else {
+		totalPages := (len(hits) + keywordSearchPageSize - 1) / keywordSearchPageSize
+		if page > totalPages {
+			page = totalPages
+		}
+		start := (page - 1) * keywordSearchPageSize
+		end := start + keywordSearchPageSize
+		if end > len(hits) {
+			end = len(hits)
+		}
+		pageHits := hits[start:end]
+		text += fmt.Sprintf("找到 <b>%d</b> 条，点一下删除", len(hits))
+		if totalPages > 1 {
+			text += fmt.Sprintf(" · 第 %d/%d 页", page, totalPages)
+		}
+		rows := make([][]telego.InlineKeyboardButton, 0, len(pageHits)+2)
+		for _, kw := range pageHits {
+			label := keywordSearchLabel(models.KeywordType(kw.Type)) + " · " + trimRunes(kw.Word, 24)
+			rows = append(rows, []telego.InlineKeyboardButton{
+				tu.InlineKeyboardButton(label).WithCallbackData(keywordSearchDeleteData(kw.ID, query)),
+			})
+		}
+		if navData := keywordSearchCallback(page, query); navData != "" && totalPages > 1 {
+			row := make([]telego.InlineKeyboardButton, 0, 2)
+			if page > 1 {
+				if prev := keywordSearchCallback(page-1, query); prev != "" {
+					row = append(row, tu.InlineKeyboardButton("⬅️ 上一页").WithCallbackData(prev))
+				}
+			}
+			if page < totalPages {
+				if next := keywordSearchCallback(page+1, query); next != "" {
+					row = append(row, tu.InlineKeyboardButton("下一页 ➡️").WithCallbackData(next))
+				}
+			}
+			if len(row) > 0 {
+				rows = append(rows, row)
+			}
+		} else if totalPages > 1 && navData == "" {
+			text += "\n词太长，只显示第一页"
+		}
+		rows = append(rows, closeRow())
+		keyboard = &telego.InlineKeyboardMarkup{InlineKeyboard: rows}
+	}
+
+	if messageID > 0 {
+		params := &telego.EditMessageTextParams{
+			ChatID:    tu.ID(chatID),
+			MessageID: messageID,
+			Text:      text,
+			ParseMode: "HTML",
+		}
+		if keyboard != nil {
+			params.ReplyMarkup = keyboard
+		} else {
+			params.ReplyMarkup = &telego.InlineKeyboardMarkup{InlineKeyboard: [][]telego.InlineKeyboardButton{}}
+		}
+		_, err = h.bot.EditMessageText(context.Background(), params)
+		return err
+	}
+	if keyboard == nil {
+		return h.notifySvc.SendMessage(chatID, text)
+	}
+	_, err = h.notifySvc.SendMessageWithKeyboard(chatID, text, keyboard)
+	return err
 }
 
 // sendKeywordList 发送关键词列表(用于命令)

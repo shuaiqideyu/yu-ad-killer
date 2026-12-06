@@ -338,6 +338,16 @@ func TestDuplicateWhitelistMatchSemantics(t *testing.T) {
 	}
 }
 
+func TestKeywordSearchCallback(t *testing.T) {
+	if keywordSearchCallback(2, "yu") == "" {
+		t.Fatal("短查询应能翻页")
+	}
+	data := keywordSearchDeleteData(12, "yu")
+	if !strings.Contains(data, "yu") || !strings.HasPrefix(data, "sod:12") {
+		t.Fatalf("删除按钮 = %q", data)
+	}
+}
+
 func TestQuotedTextsAndShortRelay(t *testing.T) {
 	msg := &telego.Message{
 		Text: "搞 米",

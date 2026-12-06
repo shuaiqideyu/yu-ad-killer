@@ -67,6 +67,15 @@ func TestMatchKeywordOrderedWildcard(t *testing.T) {
 	}
 }
 
+func TestKeywordContains(t *testing.T) {
+	if !KeywordContains("YUUU", "yu") || !KeywordContains("廣告群", "广告") {
+		t.Fatal("应忽略大小写和简繁")
+	}
+	if KeywordContains("苹果", "水果") || KeywordContains("  ", "yu") {
+		t.Fatal("不含查询词或空查询不应命中")
+	}
+}
+
 func TestSameKeyword(t *testing.T) {
 	if !SameKeyword("VIP", "vip") {
 		t.Fatal("VIP 与 vip 应视为同一词")
