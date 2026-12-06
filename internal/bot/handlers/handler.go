@@ -65,6 +65,10 @@ type Handler struct {
 	repeatedAdMessages map[repeatedAdKey][]repeatedAdMessage
 	repeatedAdMu       sync.Mutex
 
+	// 换号连发的同一段长广告
+	copiedAdMessages map[repeatedAdKey][]repeatedAdMessage
+	copiedAdMu       sync.Mutex
+
 	// 单用户重复消息检测缓存
 	userRecentMessages   map[userChatKey][]userDuplicateMessage
 	userConsecutiveState map[userChatKey]userConsecutiveMessages
@@ -149,6 +153,7 @@ func NewHandler(
 		sessionStates:        make(map[int64]*SessionState),
 		addBotPending:        make(map[int64]*pendingClone),
 		repeatedAdMessages:   make(map[repeatedAdKey][]repeatedAdMessage),
+		copiedAdMessages:     make(map[repeatedAdKey][]repeatedAdMessage),
 		userRecentMessages:   make(map[userChatKey][]userDuplicateMessage),
 		userConsecutiveState: make(map[userChatKey]userConsecutiveMessages),
 		recentJoins:          make(map[userChatKey]time.Time),

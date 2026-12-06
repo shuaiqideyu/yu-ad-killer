@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"telegram-ban-bot/internal/database/models"
 	"telegram-ban-bot/internal/service"
@@ -19,6 +20,14 @@ import (
 const (
 	repeatedAdWindow    = 10 * time.Second
 	repeatedAdThreshold = 3
+
+	// 不同人在短时间内发送同一段较长文字，视为同一条广告换号重发。
+	copiedAdWindow   = 60 * time.Second
+	copiedAdMinRunes = 16
+	copiedAdUsers    = 2
+
+	// 引用旧广告时，自己只补很短的一句，也算把广告又带出来。
+	quoteRelayMaxRunes = 6
 
 	// 讨论组里关联频道自动转发的占位发送者，以及以频道身份发言的 @Channel_Bot。
 	// 这两个号全站共用，不能当成员处罚。
@@ -196,9 +205,9 @@ func (h *Handler) HandleMessage(message *telego.Message) {
 		return
 	}
 
-	// 文字、说明，以及没文字但按钮里挂了 Telegram 链接的消息都要检测。
+	// 文字、说明、引用的旧消息，以及没文字但按钮里挂了 Telegram 链接的消息都要检测。
 	// 纯贴纸、纯图片不检测。
-	hasTextContent := message.Text != "" || message.Caption != ""
+	hasTextContent := message.Text != "" || message.Caption != "" || len(quotedTexts(message)) > 0
 	if !hasTextContent && !messageHasTGChatLink(message) {
 		return
 	}
@@ -218,14 +227,28 @@ func (h *Handler) HandleMessage(message *telego.Message) {
 		return
 	}
 
+	// 不同账号短时间发送同一段长广告。
+	if h.checkCopiedAd(message) {
+		return
+	}
+
 	// 执行检测
 	violated, banType, reason, err := h.detector.CheckAll(message)
 	if err != nil {
 		log.Printf("[处理器] 检测错误: %v", err)
 		return
 	}
+	quoteHit, quoteType, quoteReason := h.detector.MatchTexts(quotedTexts(message)...)
+	if !violated && quoteHit && shortAdRelay(h.extractMessageText(message)) {
+		violated = true
+		banType = quoteType
+		reason = quoteReason
+	}
 
 	if !violated {
+		if quoteHit {
+			h.banQuotedSource(message, quoteType, quoteReason)
+		}
 		return
 	}
 
@@ -279,6 +302,9 @@ func (h *Handler) HandleMessage(message *telego.Message) {
 		MessageText: messageText,
 		OperatorID:  0,
 	})
+	if quoteHit {
+		h.banQuotedSource(message, quoteType, quoteReason)
+	}
 }
 
 // handleNewChatMembers 处理"加入群组"系统消息携带的新成员, 逐个走进群检测
@@ -812,6 +838,149 @@ func (h *Handler) checkRepeatedAd(message *telego.Message) bool {
 	return true
 }
 
+func (h *Handler) checkCopiedAd(message *telego.Message) bool {
+	if message == nil || message.From == nil || h.banService == nil {
+		return false
+	}
+	text := strings.TrimSpace(h.extractMessageText(message))
+	if utf8.RuneCountInString(text) < copiedAdMinRunes {
+		return false
+	}
+
+	now := time.Now()
+	key := repeatedAdKey{ChatID: message.Chat.ID, Text: utils.KeywordFold(text)}
+	current := repeatedAdMessage{UserID: message.From.ID, MessageID: message.MessageID, SentAt: now}
+
+	h.copiedAdMu.Lock()
+	next, triggered := nextCopiedAd(h.copiedAdMessages[key], current, now.Add(-copiedAdWindow))
+	if len(next) == 0 {
+		delete(h.copiedAdMessages, key)
+	} else {
+		h.copiedAdMessages[key] = next
+	}
+	h.copiedAdMu.Unlock()
+	if len(triggered) == 0 {
+		return false
+	}
+
+	seen := make(map[int64]struct{}, len(triggered))
+	for _, msg := range triggered {
+		if _, ok := seen[msg.UserID]; ok {
+			if err := h.banService.DeleteMessage(message.Chat.ID, msg.MessageID); err != nil {
+				log.Printf("[广告检测] 删除连发广告失败: chat=%d message=%d err=%v", message.Chat.ID, msg.MessageID, err)
+			}
+			continue
+		}
+		seen[msg.UserID] = struct{}{}
+		if err := h.banService.BanUser(
+			message.Chat.ID, msg.UserID, models.BanTypeMsg,
+			"换号连发同一条广告", "换号连发同一条广告", text, 0, msg.MessageID, false,
+		); err != nil {
+			log.Printf("[广告检测] 连发广告拉黑失败: chat=%d user=%d err=%v", message.Chat.ID, msg.UserID, err)
+		}
+	}
+	log.Printf("[广告检测] 群 %d 换号连发同一条广告,已处理 %d 人", message.Chat.ID, len(seen))
+	return true
+}
+
+func nextCopiedAd(history []repeatedAdMessage, current repeatedAdMessage, cutoff time.Time) (next, triggered []repeatedAdMessage) {
+	for _, msg := range history {
+		if msg.MessageID == current.MessageID {
+			return history, nil
+		}
+	}
+	next = make([]repeatedAdMessage, 0, len(history)+1)
+	for _, msg := range history {
+		if msg.SentAt.After(cutoff) {
+			next = append(next, msg)
+		}
+	}
+	next = append(next, current)
+
+	users := make(map[int64]struct{}, len(next))
+	for _, msg := range next {
+		users[msg.UserID] = struct{}{}
+	}
+	if len(users) < copiedAdUsers {
+		return next, nil
+	}
+	for i := range next {
+		if next[i].Handled {
+			continue
+		}
+		next[i].Handled = true
+		triggered = append(triggered, next[i])
+	}
+	return next, triggered
+}
+
+func quotedTexts(message *telego.Message) []string {
+	if message == nil {
+		return nil
+	}
+	var out []string
+	if message.Quote != nil {
+		if text := strings.TrimSpace(message.Quote.Text); text != "" {
+			out = append(out, text)
+		}
+	}
+	if reply := message.ReplyToMessage; reply != nil {
+		if text := strings.TrimSpace(reply.Text); text != "" {
+			out = append(out, text)
+		}
+		if text := strings.TrimSpace(reply.Caption); text != "" {
+			out = append(out, text)
+		}
+	}
+	return out
+}
+
+func shortAdRelay(text string) bool {
+	return utf8.RuneCountInString(strings.TrimSpace(text)) <= quoteRelayMaxRunes
+}
+
+func (h *Handler) banQuotedSource(message *telego.Message, banType, reason string) {
+	if h == nil || h.banService == nil || message == nil || message.ReplyToMessage == nil {
+		return
+	}
+	reply := message.ReplyToMessage
+	if reply.From == nil || reply.From.IsBot || reply.MessageID <= 0 {
+		return
+	}
+	if h.isChatTelegramAdminMessage(reply) {
+		return
+	}
+	if h.whitelistSvc != nil && h.whitelistSvc.IsWhitelisted(reply.From.ID) {
+		return
+	}
+	already, _ := h.banService.IsBanned(reply.From.ID)
+	text := h.extractMessageText(reply)
+	if err := h.banService.BanUser(
+		message.Chat.ID, reply.From.ID, models.BanType(banType),
+		reason, reason, text, 0, reply.MessageID, false,
+	); err != nil {
+		log.Printf("[广告检测] 清理被引用广告失败: chat=%d user=%d message=%d err=%v", message.Chat.ID, reply.From.ID, reply.MessageID, err)
+		return
+	}
+	if already {
+		return
+	}
+	log.Printf("[广告检测] 已清理被引用的旧广告: chat=%d user=%d message=%d", message.Chat.ID, reply.From.ID, reply.MessageID)
+	if h.broadcastSvc == nil {
+		return
+	}
+	h.broadcastSvc.SendBanAsync(service.BanBroadcast{
+		Chat:        &message.Chat,
+		UserID:      reply.From.ID,
+		UserName:    utils.GetFullName(reply.From.FirstName, reply.From.LastName),
+		Username:    reply.From.Username,
+		Action:      "拉黑",
+		Duration:    "永久",
+		Reason:      "被引用的旧广告",
+		MessageText: text,
+	})
+}
+
 func (h *Handler) cleanRepeatedAdMessages() {
 	ticker := time.NewTicker(time.Minute)
 	defer ticker.Stop()
@@ -836,6 +1005,23 @@ func (h *Handler) cleanRepeatedAdMessages() {
 				h.repeatedAdMessages[key] = filtered
 			}
 			h.repeatedAdMu.Unlock()
+
+			copiedCutoff := time.Now().Add(-copiedAdWindow)
+			h.copiedAdMu.Lock()
+			for key, messages := range h.copiedAdMessages {
+				filtered := messages[:0]
+				for _, msg := range messages {
+					if msg.SentAt.After(copiedCutoff) {
+						filtered = append(filtered, msg)
+					}
+				}
+				if len(filtered) == 0 {
+					delete(h.copiedAdMessages, key)
+					continue
+				}
+				h.copiedAdMessages[key] = filtered
+			}
+			h.copiedAdMu.Unlock()
 		case <-h.stopCh:
 			return
 		}

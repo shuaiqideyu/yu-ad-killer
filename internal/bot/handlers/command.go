@@ -1038,7 +1038,7 @@ func (h *Handler) handleNameCommand(message *telego.Message, args []string) {
 	}
 
 	if len(args) == 0 {
-		h.notifySvc.SendMessage(message.Chat.ID, "用法: /name <关键词> 或 /name list")
+		h.notifySvc.SendMessage(message.Chat.ID, "用法: /name &lt;关键词&gt; 或 /name list\n\n词尾加 * 按顺序匹配。苹果* 识别苹。果，不识别果苹")
 		return
 	}
 
@@ -1072,7 +1072,7 @@ func (h *Handler) handleBioCommand(message *telego.Message, args []string) {
 	}
 
 	if len(args) == 0 {
-		h.notifySvc.SendMessage(message.Chat.ID, "用法: /bio <关键词> 或 /bio list")
+		h.notifySvc.SendMessage(message.Chat.ID, "用法: /bio &lt;关键词&gt; 或 /bio list\n\n词尾加 * 按顺序匹配。苹果* 识别苹。果，不识别果苹")
 		return
 	}
 
@@ -1150,7 +1150,7 @@ func (h *Handler) handleMsgCommand(message *telego.Message, args []string) {
 	}
 
 	if len(args) == 0 {
-		h.notifySvc.SendMessage(message.Chat.ID, "用法: /msg <关键词> 或 /msg list")
+		h.notifySvc.SendMessage(message.Chat.ID, "用法: /msg &lt;关键词&gt; 或 /msg list\n\n词尾加 * 按顺序匹配。苹果* 识别苹。果，不识别果苹")
 		return
 	}
 

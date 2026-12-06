@@ -30,6 +30,43 @@ func TestMatchKeywordEnglishFold(t *testing.T) {
 	}
 }
 
+func TestMatchKeywordOrderedWildcard(t *testing.T) {
+	cases := []struct {
+		name     string
+		text     string
+		keywords []string
+		want     bool
+		wantKw   string
+	}{
+		{"顺序隔开", "来看苹。果啊", []string{"苹果*"}, true, "苹果*"},
+		{"顺序紧挨", "我爱苹果", []string{"苹果*"}, true, "苹果*"},
+		{"中间夹字", "苹x果", []string{"苹果*"}, true, "苹果*"},
+		{"逆序不命中", "果苹", []string{"苹果*"}, false, ""},
+		{"逆序隔开不命中", "果。苹", []string{"苹果*"}, false, ""},
+		{"没星号不隔开", "苹。果", []string{"苹果"}, false, ""},
+		{"没星号整段仍命中", "我爱苹果", []string{"苹果"}, true, "苹果"},
+		{"繁体词命中简体拆开", "苹。果", []string{"蘋果*"}, true, "蘋果*"},
+		{"星号前有空格", "苹。果", []string{"苹果 *"}, true, "苹果 *"},
+		{"只有星号", "苹。果", []string{"*"}, false, ""},
+		{"英文顺序", "a.b.c", []string{"ABC*"}, true, "ABC*"},
+		{"英文逆序", "cba", []string{"ABC*"}, false, ""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got, kw := MatchKeyword(c.text, c.keywords)
+			if got != c.want || kw != c.wantKw {
+				t.Fatalf("MatchKeyword(%q,%v)=(%v,%q), 期望 (%v,%q)", c.text, c.keywords, got, kw, c.want, c.wantKw)
+			}
+		})
+	}
+	if SameKeyword("苹果*", "苹果") {
+		t.Fatal("苹果* 与 苹果 不是同一个词")
+	}
+	if !SameKeyword("苹果*", "蘋果*") {
+		t.Fatal("苹果* 与 蘋果* 应视为同一个词")
+	}
+}
+
 func TestSameKeyword(t *testing.T) {
 	if !SameKeyword("VIP", "vip") {
 		t.Fatal("VIP 与 vip 应视为同一词")

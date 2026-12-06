@@ -337,3 +337,43 @@ func TestDuplicateWhitelistMatchSemantics(t *testing.T) {
 		})
 	}
 }
+
+func TestQuotedTextsAndShortRelay(t *testing.T) {
+	msg := &telego.Message{
+		Text: "搞 米",
+		Quote: &telego.TextQuote{
+			Text: "赌博料子没风险",
+		},
+		ReplyToMessage: &telego.Message{Text: "有收款码的来"},
+	}
+	got := quotedTexts(msg)
+	if len(got) != 2 || got[0] != "赌博料子没风险" || got[1] != "有收款码的来" {
+		t.Fatalf("quotedTexts = %#v", got)
+	}
+	if !shortAdRelay("搞 米") || !shortAdRelay("  ") {
+		t.Fatal("短句应视为把旧广告又带出来")
+	}
+	if shortAdRelay("这个人在发广告大家别信") {
+		t.Fatal("写长的回复不应跟着拉黑")
+	}
+}
+
+func TestNextCopiedAdRequiresTwoUsers(t *testing.T) {
+	now := time.Now()
+	cutoff := now.Add(-copiedAdWindow)
+	first := repeatedAdMessage{UserID: 1, MessageID: 10, SentAt: now}
+	next, triggered := nextCopiedAd(nil, first, cutoff)
+	if len(next) != 1 || len(triggered) != 0 {
+		t.Fatalf("单人 = %d %d", len(next), len(triggered))
+	}
+	second := repeatedAdMessage{UserID: 2, MessageID: 11, SentAt: now}
+	next, triggered = nextCopiedAd(next, second, cutoff)
+	if len(triggered) != 2 {
+		t.Fatalf("两人应一起处理, got %d", len(triggered))
+	}
+	third := repeatedAdMessage{UserID: 1, MessageID: 12, SentAt: now}
+	_, triggered = nextCopiedAd(next, third, cutoff)
+	if len(triggered) != 1 || triggered[0].MessageID != 12 {
+		t.Fatalf("已处理过的不再重复, got %#v", triggered)
+	}
+}

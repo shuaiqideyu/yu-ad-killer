@@ -27,7 +27,8 @@ func t2sConverter() *opencc.OpenCC {
 	return t2s
 }
 
-// MatchKeyword 关键词匹配：英文不区分大小写/全角，中文不区分简繁，兼容字按 Unicode 折叠
+// MatchKeyword 关键词匹配：英文不区分大小写/全角，中文不区分简繁，兼容字按 Unicode 折叠。
+// 词尾一个 * 表示按字符顺序匹配，中间可以隔开。苹果* 命中苹。果，不命中果苹。
 func MatchKeyword(text string, keywords []string) (bool, string) {
 	if text == "" || len(keywords) == 0 {
 		return false, ""
@@ -39,12 +40,47 @@ func MatchKeyword(text string, keywords []string) (bool, string) {
 		if keyword == "" {
 			continue
 		}
-		if strings.Contains(foldedText, cachedKeywordFold(keyword)) {
+		if KeywordMatches(foldedText, cachedKeywordFold(keyword)) {
 			return true, keyword
 		}
 	}
 
 	return false, ""
+}
+
+// KeywordMatches 用已经折好的正文和词比较。词尾 * 走顺序匹配，其余走包含。
+func KeywordMatches(foldedText, foldedKeyword string) bool {
+	if foldedText == "" || foldedKeyword == "" {
+		return false
+	}
+	if pattern, ok := orderedPattern(foldedKeyword); ok {
+		return orderedContains(foldedText, pattern)
+	}
+	return strings.Contains(foldedText, foldedKeyword)
+}
+
+func orderedPattern(foldedKeyword string) (string, bool) {
+	if !strings.HasSuffix(foldedKeyword, "*") {
+		return "", false
+	}
+	pattern := strings.TrimSpace(strings.TrimSuffix(foldedKeyword, "*"))
+	if pattern == "" {
+		return "", false
+	}
+	return pattern, true
+}
+
+// orderedContains 要求 pattern 的每个字符按顺序出现在 text 里，中间可以有别的字符。
+func orderedContains(text, pattern string) bool {
+	rest := text
+	for _, r := range pattern {
+		i := strings.IndexRune(rest, r)
+		if i < 0 {
+			return false
+		}
+		rest = rest[i+len(string(r)):]
+	}
+	return pattern != ""
 }
 
 // KeywordFold 把关键词/文本折成同一比较形态：NFKC 兼容字、繁体→简体、英文小写

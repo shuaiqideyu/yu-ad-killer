@@ -3,6 +3,9 @@ package detector
 import (
 	"testing"
 
+	"telegram-ban-bot/internal/cache"
+	"telegram-ban-bot/internal/database/models"
+
 	"github.com/mymmrac/telego"
 )
 
@@ -70,5 +73,22 @@ func TestNameDetectorRussianName(t *testing.T) {
 				t.Fatalf("Check() = (%v, %q), 期望 (%v, %q)", hit, reason, tt.wantHit, tt.wantReason)
 			}
 		})
+	}
+}
+
+func TestMatchTextsUsesMessageKeyword(t *testing.T) {
+	c := cache.NewCacheService("quote")
+	if err := c.AddKeyword(string(models.KeywordTypeMsg), "赌博料子"); err != nil {
+		t.Fatal(err)
+	}
+	dm := &DetectorManager{messageDetector: NewMessageDetector(c)}
+	hit, banType, keyword := dm.MatchTexts("搞 米", "赌博料子没风险")
+	if !hit || banType != string(models.BanTypeMsg) || keyword != "赌博料子" {
+		t.Fatalf("MatchTexts = %v %s %s", hit, banType, keyword)
+	}
+	own := NewMessageDetector(c)
+	hit, _, _, err := own.Check(&telego.Message{Text: "搞 米"})
+	if err != nil || hit {
+		t.Fatalf("正文未命中时应放过, hit=%v err=%v", hit, err)
 	}
 }

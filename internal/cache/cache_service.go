@@ -121,7 +121,7 @@ func (s *CacheService) MatchKeyword(keywordType, text string) (bool, string) {
 	}
 	foldedText := utils.KeywordFold(text)
 	for i, folded := range compiled.folded {
-		if folded != "" && strings.Contains(foldedText, folded) {
+		if folded != "" && utils.KeywordMatches(foldedText, folded) {
 			return true, compiled.words[i]
 		}
 	}

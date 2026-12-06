@@ -34,6 +34,16 @@ func TestMatchKeywordKeepsOriginalAndFold(t *testing.T) {
 	if hit, _ := s.MatchKeyword("msg", "vip group"); hit {
 		t.Fatal("删除后不应再命中 VIP")
 	}
+
+	if err := s.AddKeyword("msg", "苹果*"); err != nil {
+		t.Fatal(err)
+	}
+	if hit, kw := s.MatchKeyword("msg", "苹。果"); !hit || kw != "苹果*" {
+		t.Fatalf("顺序匹配 = %v %q", hit, kw)
+	}
+	if hit, _ := s.MatchKeyword("msg", "果苹"); hit {
+		t.Fatal("逆序不应命中")
+	}
 }
 
 func TestDuplicateWhitelistNormalized(t *testing.T) {

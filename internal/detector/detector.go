@@ -1,6 +1,8 @@
 package detector
 
 import (
+	"strings"
+
 	"telegram-ban-bot/internal/cache"
 	"telegram-ban-bot/internal/database/models"
 	"telegram-ban-bot/internal/database/repository"
@@ -76,6 +78,19 @@ func (dm *DetectorManager) checkAll(message *telego.Message, freshBio bool) (vio
 	return false, "", "", nil
 }
 
+// MatchTexts 对引用正文、被回复原文做消息关键词和邀请链接群名检测。
+func (dm *DetectorManager) MatchTexts(texts ...string) (bool, string, string) {
+	if dm == nil || dm.messageDetector == nil {
+		return false, "", ""
+	}
+	for _, text := range texts {
+		if hit, banType, keyword := dm.messageDetector.matchPlain(strings.TrimSpace(text)); hit {
+			return true, banType, keyword
+		}
+	}
+	return false, "", ""
+}
+
 // NameDetector 昵称(+用户名)检测器
 type NameDetector struct {
 	cache *cache.CacheService
@@ -144,15 +159,27 @@ func (d *MessageDetector) Check(message *telego.Message) (bool, string, string, 
 	if d.cache == nil {
 		return false, "", "", nil
 	}
-	if text != "" {
-		if matched, keyword := d.cache.MatchKeyword("msg", text); matched {
-			return true, string(models.BanTypeMsg), keyword, nil
-		}
+	if hit, banType, keyword := d.matchPlain(text); hit {
+		return true, banType, keyword, nil
 	}
 	if matched, keyword := matchInviteKeyword(d.cache, d.invites, messageLinkBlobs(message)...); matched {
 		return true, string(models.BanTypeInvite), keyword, nil
 	}
 	return false, "", "", nil
+}
+
+func (d *MessageDetector) matchPlain(text string) (bool, string, string) {
+	text = strings.TrimSpace(text)
+	if d == nil || d.cache == nil || text == "" {
+		return false, "", ""
+	}
+	if matched, keyword := d.cache.MatchKeyword("msg", text); matched {
+		return true, string(models.BanTypeMsg), keyword
+	}
+	if matched, keyword := matchInviteKeyword(d.cache, d.invites, text); matched {
+		return true, string(models.BanTypeInvite), keyword
+	}
+	return false, "", ""
 }
 
 // ExternalReplyDetector 频道回复检测器
