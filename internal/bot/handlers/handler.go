@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"strings"
@@ -14,7 +15,9 @@ import (
 	"time"
 
 	"github.com/mymmrac/telego"
+	"github.com/mymmrac/telego/telegoapi"
 	tu "github.com/mymmrac/telego/telegoutil"
+	"golang.org/x/sync/singleflight"
 )
 
 // Handler 处理器
@@ -81,6 +84,11 @@ type Handler struct {
 	// 并发转发计数(同一群同一用户的短时转发)
 	forwardBursts  map[userChatKey][]forwardBurstHit
 	forwardBurstMu sync.Mutex
+
+	// 每个群的管理员全量名单只拉一次。同一群并发消息合成一次请求。
+	adminFlight singleflight.Group
+	adminCool   map[int64]time.Time
+	adminCoolMu sync.Mutex
 
 	// 自动处罚群提醒 messageID -> 被处罚用户ID,供管理员引用回复 /un 快速解除
 	moderationNotices   map[noticeKey]moderationNotice
@@ -158,6 +166,7 @@ func NewHandler(
 		userConsecutiveState: make(map[userChatKey]userConsecutiveMessages),
 		recentJoins:          make(map[userChatKey]time.Time),
 		forwardBursts:        make(map[userChatKey][]forwardBurstHit),
+		adminCool:            make(map[int64]time.Time),
 		moderationNotices:    make(map[noticeKey]moderationNotice),
 		stopCh:               make(chan struct{}),
 	}
@@ -235,7 +244,7 @@ func (h *Handler) IsAdmin(userID int64) bool {
 //  1. message.SenderChat.ID == message.Chat.ID: 以群身份匿名发言(匿名管理员/群主)
 //  2. message.From.ID 落在 getChatAdministrators 返回集合内
 //
-// 性能: 管理员列表用 chatAdmins 缓存 5 分钟,过期才重新拉 API;
+// 性能: 每个群的管理员名单只全量拉一次，之后按 chat_member 增删。
 // 取列表失败时按受保护处理，宁可暂时漏检普通消息，也不误删管理员消息。
 func (h *Handler) isChatTelegramAdminMessage(message *telego.Message) bool {
 	if message == nil {
@@ -279,6 +288,9 @@ func (h *Handler) isChatTelegramAdminUser(chat *telego.Chat, userID int64) bool 
 		return isAdmin
 	}
 	admins := h.loadChatAdmins(chat.ID)
+	if isAdmin, known := h.cache.IsChatAdmin(chat.ID, userID); known {
+		return isAdmin
+	}
 	if admins == nil {
 		// 无法确认身份时失败关闭，避免 Telegram API 短暂异常导致管理员消息被误删。
 		return true
@@ -287,32 +299,92 @@ func (h *Handler) isChatTelegramAdminUser(chat *telego.Chat, userID int64) bool 
 	return isAdmin
 }
 
-// loadChatAdmins 调用 Telegram API 拉取群组管理员并写入缓存;失败时返回 nil
+// loadChatAdmins 这个群还没有名单时拉一次全量并记下。已有名单不再请求。
+// 失败时返回 nil，并在 Telegram 要求的等待时间内不再打这一群。
 //
 // ReturnBots=true 至关重要: Telegram 默认只返回真人管理员 + 当前 bot 自己,
 // 会过滤掉其他被设为群管的 bot(例如 @gb28bot/@xx28bot 等业务监控 bot)。
 // 不显式开启会导致这些 bot 管理员发的消息走到 detector 路径被误删/误踢。
 func (h *Handler) loadChatAdmins(chatID int64) map[int64]struct{} {
-	members, err := h.bot.GetChatAdministrators(context.Background(), &telego.GetChatAdministratorsParams{
-		ChatID:     tu.ID(chatID),
-		ReturnBots: true,
-	})
-	if err != nil {
-		log.Printf("[白名单] 获取群组管理员失败 chat=%d err=%v", chatID, err)
+	if h.cache != nil && h.cache.HasChatAdmins(chatID) {
 		return nil
 	}
-	ids := make(map[int64]struct{}, len(members))
-	for _, member := range members {
-		if member == nil {
-			continue
-		}
-		user := member.MemberUser()
-		if user.ID != 0 {
-			ids[user.ID] = struct{}{}
-		}
+	if h.adminFetchCooling(chatID) {
+		return nil
 	}
-	h.cache.SetChatAdmins(chatID, ids)
+	v, err, _ := h.adminFlight.Do(fmt.Sprintf("%d", chatID), func() (any, error) {
+		if h.cache != nil && h.cache.HasChatAdmins(chatID) {
+			return nil, nil
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		members, err := h.bot.GetChatAdministrators(ctx, &telego.GetChatAdministratorsParams{
+			ChatID:     tu.ID(chatID),
+			ReturnBots: true,
+		})
+		if err != nil {
+			h.pauseAdminFetch(chatID, adminFetchPause(err))
+			log.Printf("[白名单] 获取群组管理员失败 chat=%d err=%v", chatID, err)
+			return nil, err
+		}
+		ids := make(map[int64]struct{}, len(members))
+		for _, member := range members {
+			if member == nil {
+				continue
+			}
+			user := member.MemberUser()
+			if user.ID != 0 {
+				ids[user.ID] = struct{}{}
+			}
+		}
+		if h.cache != nil {
+			h.cache.SetChatAdmins(chatID, ids)
+		}
+		return ids, nil
+	})
+	if err != nil || v == nil {
+		return nil
+	}
+	ids, _ := v.(map[int64]struct{})
 	return ids
+}
+
+func (h *Handler) adminFetchCooling(chatID int64) bool {
+	h.adminCoolMu.Lock()
+	defer h.adminCoolMu.Unlock()
+	until, ok := h.adminCool[chatID]
+	if !ok {
+		return false
+	}
+	if time.Now().Before(until) {
+		return true
+	}
+	delete(h.adminCool, chatID)
+	return false
+}
+
+func (h *Handler) pauseAdminFetch(chatID int64, d time.Duration) {
+	if d <= 0 {
+		d = 30 * time.Second
+	}
+	h.adminCoolMu.Lock()
+	defer h.adminCoolMu.Unlock()
+	if h.adminCool == nil {
+		h.adminCool = make(map[int64]time.Time)
+	}
+	h.adminCool[chatID] = time.Now().Add(d)
+}
+
+func adminFetchPause(err error) time.Duration {
+	var apiErr *telegoapi.Error
+	if errors.As(err, &apiErr) && apiErr.Parameters != nil && apiErr.Parameters.RetryAfter > 0 {
+		d := time.Duration(apiErr.Parameters.RetryAfter) * time.Second
+		if d > 5*time.Minute {
+			return 5 * time.Minute
+		}
+		return d
+	}
+	return 30 * time.Second
 }
 
 // kickUserFromChat "只踢不封禁": BanChatMember 立即 UnbanChatMember,目标失去本次群成员身份,但仍可被重新邀请/加入。

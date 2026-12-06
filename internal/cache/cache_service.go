@@ -41,10 +41,9 @@ type cachedBio struct {
 }
 
 // cachedChatAdmins 缓存某个群组的 Telegram 管理员 user_id 集合。
-// 群组管理员变更不频繁,5 分钟 TTL 既能跟上变更,也避免每条消息都打 getChatAdministrators API。
+// 一个群只全量拉一次。之后只按身份变化增删，不再整表重拉。
 type cachedChatAdmins struct {
-	ids       map[int64]struct{}
-	expiresAt time.Time
+	ids map[int64]struct{}
 }
 
 func NewCacheService(prefix string) *CacheService {
@@ -358,16 +357,14 @@ func isExpired(expiresAt time.Time) bool {
 
 // ========== 群组管理员缓存 ==========
 
-const chatAdminsTTL = 5 * time.Minute
-
-// IsChatAdmin 判断用户是否在未过期的群管理员缓存中。
-// known=false 表示未命中或已过期，调用方需要重新拉管理员列表。
+// IsChatAdmin 判断用户是否在已加载的群管理员名单里。
+// known=false 表示这个群还没有名单，调用方需要拉一次全量。
 func (s *CacheService) IsChatAdmin(chatID, userID int64) (isAdmin bool, known bool) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
 	entry, ok := s.chatAdmins[chatID]
-	if !ok || isExpired(entry.expiresAt) {
+	if !ok {
 		s.cacheMisses.Add(1)
 		return false, false
 	}
@@ -376,7 +373,15 @@ func (s *CacheService) IsChatAdmin(chatID, userID int64) (isAdmin bool, known bo
 	return isAdmin, true
 }
 
-// SetChatAdmins 写入群组管理员缓存,统一 5 分钟 TTL
+// HasChatAdmins 这个群的管理员名单是否已经加载过。
+func (s *CacheService) HasChatAdmins(chatID int64) bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	_, ok := s.chatAdmins[chatID]
+	return ok
+}
+
+// SetChatAdmins 写入某个群的全量管理员名单。之后只增删，不再过期重拉。
 func (s *CacheService) SetChatAdmins(chatID int64, ids map[int64]struct{}) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -385,18 +390,7 @@ func (s *CacheService) SetChatAdmins(chatID int64, ids map[int64]struct{}) {
 	for id := range ids {
 		copied[id] = struct{}{}
 	}
-	s.chatAdmins[chatID] = cachedChatAdmins{
-		ids:       copied,
-		expiresAt: time.Now().Add(chatAdminsTTL),
-	}
-}
-
-// InvalidateChatAdmins 主动失效某个群组的管理员缓存(例如收到 chat_member 更新后)
-func (s *CacheService) InvalidateChatAdmins(chatID int64) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	delete(s.chatAdmins, chatID)
+	s.chatAdmins[chatID] = cachedChatAdmins{ids: copied}
 }
 
 // ========== 用户白名单缓存 ==========
@@ -437,9 +431,7 @@ func (s *CacheService) LoadWhitelistUsers(userIDs []int64) {
 	}
 }
 
-// AddChatAdmin 单点追加一个管理员到缓存,不动 TTL(继续沿用既有过期时间,避免被频繁刷新)
-// 用于运行期"自愈": 调封禁/删消息时 Telegram 返回 user is an administrator,
-// 而本地缓存里却没有该用户(GetChatAdministrators 一次性拉取漏掉/失败),直接补上避免下一条再触发
+// AddChatAdmin 往已有名单里加一个管理员。名单还没加载时不建半份，避免把其他人当成非管理员。
 func (s *CacheService) AddChatAdmin(chatID, userID int64) {
 	if chatID == 0 || userID == 0 {
 		return
@@ -448,15 +440,28 @@ func (s *CacheService) AddChatAdmin(chatID, userID int64) {
 	defer s.mu.Unlock()
 
 	entry, ok := s.chatAdmins[chatID]
-	if !ok || isExpired(entry.expiresAt) {
-		entry = cachedChatAdmins{
-			ids:       make(map[int64]struct{}),
-			expiresAt: time.Now().Add(chatAdminsTTL),
-		}
+	if !ok {
+		return
 	}
 	if entry.ids == nil {
 		entry.ids = make(map[int64]struct{})
 	}
 	entry.ids[userID] = struct{}{}
+	s.chatAdmins[chatID] = entry
+}
+
+// RemoveChatAdmin 从已有名单里去掉一个管理员。
+func (s *CacheService) RemoveChatAdmin(chatID, userID int64) {
+	if chatID == 0 || userID == 0 {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	entry, ok := s.chatAdmins[chatID]
+	if !ok || entry.ids == nil {
+		return
+	}
+	delete(entry.ids, userID)
 	s.chatAdmins[chatID] = entry
 }

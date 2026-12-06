@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"telegram-ban-bot/internal/cache"
+
 	"github.com/mymmrac/telego"
 )
 
@@ -395,5 +397,50 @@ func TestNextCopiedAdRequiresTwoUsers(t *testing.T) {
 	_, triggered = nextCopiedAd(next, third, cutoff)
 	if len(triggered) != 1 || triggered[0].MessageID != 12 {
 		t.Fatalf("已处理过的不再重复, got %#v", triggered)
+	}
+}
+
+func TestNoteChatAdminChangeAddsAndRemoves(t *testing.T) {
+	h := &Handler{cache: cache.NewCacheService("t:")}
+	h.cache.SetChatAdmins(1, map[int64]struct{}{9: {}})
+	h.noteChatAdminChange(&telego.ChatMemberUpdated{
+		Chat:          telego.Chat{ID: 1},
+		OldChatMember: &telego.ChatMemberMember{User: telego.User{ID: 8}},
+		NewChatMember: &telego.ChatMemberAdministrator{User: telego.User{ID: 8}},
+	})
+	if isAdmin, known := h.cache.IsChatAdmin(1, 8); !known || !isAdmin {
+		t.Fatal("升为管理员后应在名单里")
+	}
+	if isAdmin, known := h.cache.IsChatAdmin(1, 9); !known || !isAdmin {
+		t.Fatal("原来的管理员应还在")
+	}
+	h.noteChatAdminChange(&telego.ChatMemberUpdated{
+		Chat:          telego.Chat{ID: 1},
+		OldChatMember: &telego.ChatMemberAdministrator{User: telego.User{ID: 8}},
+		NewChatMember: &telego.ChatMemberMember{User: telego.User{ID: 8}},
+	})
+	if isAdmin, known := h.cache.IsChatAdmin(1, 8); !known || isAdmin {
+		t.Fatal("撤掉后不应再是管理员")
+	}
+	h.noteChatAdminChange(&telego.ChatMemberUpdated{
+		Chat:          telego.Chat{ID: 1},
+		OldChatMember: &telego.ChatMemberLeft{User: telego.User{ID: 3}},
+		NewChatMember: &telego.ChatMemberMember{User: telego.User{ID: 3}},
+	})
+	if _, known := h.cache.IsChatAdmin(1, 3); !known {
+		t.Fatal("普通人进群不应清掉名单")
+	}
+	if isAdmin, _ := h.cache.IsChatAdmin(1, 3); isAdmin {
+		t.Fatal("普通人进群不应变成管理员")
+	}
+
+	empty := &Handler{cache: cache.NewCacheService("t:")}
+	empty.noteChatAdminChange(&telego.ChatMemberUpdated{
+		Chat:          telego.Chat{ID: 2},
+		OldChatMember: &telego.ChatMemberMember{User: telego.User{ID: 8}},
+		NewChatMember: &telego.ChatMemberAdministrator{User: telego.User{ID: 8}},
+	})
+	if _, known := empty.cache.IsChatAdmin(2, 8); known {
+		t.Fatal("还没有全量名单时不能只记一个人")
 	}
 }

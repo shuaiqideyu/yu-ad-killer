@@ -326,13 +326,45 @@ func (h *Handler) HandleChatMemberUpdated(update *telego.ChatMemberUpdated) {
 		return
 	}
 	h.banService.RegisterChat(update.Chat.ID)
-	// 成员身份变化可能包含升/降管理员，立即失效管理员缓存，避免最长 5 分钟的旧数据窗口。
-	h.cache.InvalidateChatAdmins(update.Chat.ID)
+	h.noteChatAdminChange(update)
 	if !isJoinTransition(update.OldChatMember, update.NewChatMember) {
 		return
 	}
 	// chat_member 更新无系统消息可删, joinMsgID 传 0
 	h.checkJoinedMember(update.Chat, update.NewChatMember.MemberUser(), 0)
+}
+
+// noteChatAdminChange 只改这一人的管理员身份。进群、退群不重拉整份名单。
+// 这个群还没有全量名单时先不动，下一条消息会拉一次当前名单。
+func (h *Handler) noteChatAdminChange(update *telego.ChatMemberUpdated) {
+	if h == nil || h.cache == nil || update == nil || update.NewChatMember == nil {
+		return
+	}
+	if !h.cache.HasChatAdmins(update.Chat.ID) {
+		return
+	}
+	userID := update.NewChatMember.MemberUser().ID
+	if userID == 0 {
+		return
+	}
+	was := memberIsTelegramAdmin(update.OldChatMember)
+	now := memberIsTelegramAdmin(update.NewChatMember)
+	if was == now {
+		return
+	}
+	if now {
+		h.cache.AddChatAdmin(update.Chat.ID, userID)
+		return
+	}
+	h.cache.RemoveChatAdmin(update.Chat.ID, userID)
+}
+
+func memberIsTelegramAdmin(member telego.ChatMember) bool {
+	if member == nil {
+		return false
+	}
+	status := member.MemberStatus()
+	return status == telego.MemberStatusCreator || status == telego.MemberStatusAdministrator
 }
 
 // isJoinTransition 判断成员状态变化是否为"从不在群到在群"(即一次进群)

@@ -80,6 +80,19 @@ func TestChatAdminLookupDoesNotCopy(t *testing.T) {
 	if !known || isAdmin {
 		t.Fatalf("非管理员应 known 且不是管理员, known=%v isAdmin=%v", known, isAdmin)
 	}
+	s.AddChatAdmin(-100, 8)
+	if isAdmin, known = s.IsChatAdmin(-100, 8); !known || !isAdmin {
+		t.Fatal("已有名单时应能加进管理员")
+	}
+	s.RemoveChatAdmin(-100, 8)
+	if isAdmin, known = s.IsChatAdmin(-100, 8); !known || isAdmin {
+		t.Fatal("撤掉后应还在名单里但不再是管理员")
+	}
+	fresh := NewCacheService("test:")
+	fresh.AddChatAdmin(-200, 1)
+	if _, known = fresh.IsChatAdmin(-200, 1); known {
+		t.Fatal("没有全量名单时不能只记一个人")
+	}
 }
 
 func TestBioSyncedFlag(t *testing.T) {
