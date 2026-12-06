@@ -144,3 +144,29 @@ func TestBioInviteLinkUsesGroupTitle(t *testing.T) {
 		t.Fatalf("bio link = %v %s %s err=%v", hit, banType, keyword, err)
 	}
 }
+
+func TestBioSecondHopAndPersonalTitle(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, groupPreview)
+	}))
+	defer srv.Close()
+
+	c := cache.NewCacheService("bio2")
+	if err := c.AddKeyword(string(models.KeywordTypeInvite), "小额洗资"); err != nil {
+		t.Fatal(err)
+	}
+	c.SetCachedBio(8, "https://t.me/+YL4c7Hcz67xkODJl 进来看项目 日入过万")
+	c.MarkBioSynced(8)
+	bio := &BioDetector{cache: c, invites: newInviteResolver(srv.Client(), srv.URL)}
+	hit, banType, keyword, err := bio.Check(&telego.Message{From: &telego.User{ID: 8}})
+	if err != nil || !hit || banType != string(models.BanTypeInvite) || keyword != "小额洗资" {
+		t.Fatalf("second hop = %v %s %s err=%v", hit, banType, keyword, err)
+	}
+
+	c.SetCachedBio(9, packProfile("日入过万", "公群8269西施小额洗资已押50000u"))
+	c.MarkBioSynced(9)
+	hit, banType, keyword, err = bio.Check(&telego.Message{From: &telego.User{ID: 9}})
+	if err != nil || !hit || banType != string(models.BanTypeInvite) || keyword != "小额洗资" {
+		t.Fatalf("personal title = %v %s %s err=%v", hit, banType, keyword, err)
+	}
+}

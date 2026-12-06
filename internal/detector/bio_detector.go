@@ -45,37 +45,40 @@ func (d *BioDetector) check(message *telego.Message, forceRefresh bool) (bool, s
 
 	userID := message.From.ID
 
-	currentBio, extras, synced, err := d.getProfileTexts(userID, forceRefresh)
+	profileText, groupTitle, synced, err := d.getProfileTexts(userID, forceRefresh)
 	if err != nil {
 		log.Printf("[BioDetector] 获取简介失败: ID=%d Err=%v", userID, err)
 		return false, "", "", nil
 	}
 
 	if !synced {
-		if _, err := d.bioRepo.AddHistoryIfChanged(userID, currentBio); err != nil {
+		if _, err := d.bioRepo.AddHistoryIfChanged(userID, profileText); err != nil {
 			log.Printf("[BioDetector] 更新简介失败: ID=%d, Err=%v", userID, err)
 		} else if d.cache != nil {
 			d.cache.MarkBioSynced(userID)
 		}
 	}
 
-	if matched, keyword := matchBioText(currentBio, nil); matched {
+	if matched, keyword := matchBioText(profileText, nil); matched {
 		log.Printf("[BioDetector] 匹配: ID=%d | 关键词=%s", userID, keyword)
 		return true, "bio", keyword, nil
 	}
 	if d.cache != nil {
-		if matched, keyword := d.cache.MatchKeyword("bio", currentBio); matched {
+		if matched, keyword := d.cache.MatchKeyword("bio", profileText); matched {
 			log.Printf("[BioDetector] 匹配: ID=%d | 关键词=%s", userID, keyword)
 			return true, "bio", keyword, nil
 		}
+		if groupTitle != "" {
+			if matched, keyword := d.cache.MatchKeyword(string(models.KeywordTypeInvite), groupTitle); matched {
+				log.Printf("[BioDetector] 资料群名匹配: ID=%d | 关键词=%s", userID, keyword)
+				return true, string(models.BanTypeInvite), keyword, nil
+			}
+		}
 	}
-	if matched, keyword := matchInviteKeyword(d.cache, d.invites, currentBio); matched {
+	// 简介里的广告链接是二次跳转：打开链接，用群名对 /q。
+	if matched, keyword := matchInviteKeyword(d.cache, d.invites, profileText); matched {
 		log.Printf("[BioDetector] 简介邀请链接群名匹配: ID=%d | 关键词=%s", userID, keyword)
 		return true, string(models.BanTypeInvite), keyword, nil
-	}
-	if extras != "" && utils.RussianHit(extras) != "" {
-		log.Printf("[BioDetector] 匹配: ID=%d | 关键词=资料含俄罗斯元素", userID)
-		return true, "bio", "资料含俄罗斯元素", nil
 	}
 	return false, "", "", nil
 }
@@ -90,10 +93,28 @@ func matchBioText(bio string, keywords []string) (bool, string) {
 	return utils.MatchKeyword(bio, keywords)
 }
 
-func (d *BioDetector) getProfileTexts(userID int64, forceRefresh bool) (bio string, extras string, synced bool, err error) {
+const profileTitleSep = "\n\x1e"
+
+func packProfile(text, groupTitle string) string {
+	if groupTitle == "" {
+		return text
+	}
+	return text + profileTitleSep + groupTitle
+}
+
+func unpackProfile(cached string) (text, groupTitle string) {
+	text, groupTitle, ok := strings.Cut(cached, profileTitleSep)
+	if !ok {
+		return cached, ""
+	}
+	return text, groupTitle
+}
+
+func (d *BioDetector) getProfileTexts(userID int64, forceRefresh bool) (text string, groupTitle string, synced bool, err error) {
 	if !forceRefresh {
 		if cached, ok, alreadySynced := d.cache.GetCachedBio(userID); ok {
-			return cached, "", alreadySynced, nil
+			text, groupTitle = unpackProfile(cached)
+			return text, groupTitle, alreadySynced, nil
 		}
 	} else {
 		d.cache.InvalidateCachedBio(userID)
@@ -106,31 +127,33 @@ func (d *BioDetector) getProfileTexts(userID int64, forceRefresh bool) (bio stri
 		return "", "", false, err
 	}
 
-	if chat != nil {
-		bio = chat.Bio
-		extras = profileExtraText(chat)
-	}
-	d.cache.SetCachedBio(userID, bio)
-	return bio, extras, false, nil
+	text, groupTitle = profileParts(chat)
+	d.cache.SetCachedBio(userID, packProfile(text, groupTitle))
+	return text, groupTitle, false, nil
 }
 
-func profileExtraText(chat *telego.ChatFullInfo) string {
+func profileParts(chat *telego.ChatFullInfo) (text, groupTitle string) {
 	if chat == nil {
-		return ""
+		return "", ""
 	}
 	var parts []string
-	if chat.BusinessLocation != nil {
-		if addr := strings.TrimSpace(chat.BusinessLocation.Address); addr != "" {
-			parts = append(parts, addr)
+	add := func(s string) {
+		s = strings.TrimSpace(s)
+		if s != "" {
+			parts = append(parts, s)
 		}
 	}
+	add(chat.Bio)
 	if chat.BusinessIntro != nil {
-		if title := strings.TrimSpace(chat.BusinessIntro.Title); title != "" {
-			parts = append(parts, title)
-		}
-		if msg := strings.TrimSpace(chat.BusinessIntro.Message); msg != "" {
-			parts = append(parts, msg)
-		}
+		add(chat.BusinessIntro.Title)
+		add(chat.BusinessIntro.Message)
 	}
-	return strings.Join(parts, " ")
+	if chat.BusinessLocation != nil {
+		add(chat.BusinessLocation.Address)
+	}
+	if chat.PersonalChat != nil {
+		groupTitle = strings.TrimSpace(chat.PersonalChat.Title)
+		add(chat.PersonalChat.Username)
+	}
+	return strings.Join(parts, "\n"), groupTitle
 }

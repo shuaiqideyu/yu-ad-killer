@@ -41,8 +41,9 @@ func TestProfileExtraText(t *testing.T) {
 		BusinessLocation: &telego.BusinessLocation{Address: "Moscow, Russia"},
 		BusinessIntro:    &telego.BusinessIntro{Title: "Shop", Message: "Hello"},
 	}
-	if got := profileExtraText(chat); got != "Moscow, Russia Shop Hello" {
-		t.Fatalf("profileExtraText() = %q", got)
+	text, title := profileParts(chat)
+	if text != "Shop\nHello\nMoscow, Russia" || title != "" {
+		t.Fatalf("profileParts() = %q %q", text, title)
 	}
 }
 
