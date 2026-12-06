@@ -14,20 +14,27 @@ var (
 	t2sOnce          sync.Once
 	t2s              *opencc.OpenCC
 	keywordFoldCache sync.Map
-	// 连续的数字和字母 o/O。广告用 o 代替 0，例如 1ooo、1OOO、1o0o。
-	obfuscatedAmountRe = regexp.MustCompile(`[0-9oO]+`)
+	// 连续的数字和字母 o。广告把 0 写成 o，例如 99oo、9ooo、99o、1o0。
+	obfuscatedAmountRe = regexp.MustCompile(`[0-9o]+`)
+	// 长得像 o、但不是拉丁字母的字符，先折成 o。全角由 NFKC 处理。
+	obfuscatedOReplacer = strings.NewReplacer(
+		"о", "o", "О", "o", // 西里尔
+		"ο", "o", "Ο", "o", // 希腊
+		"ᴏ", "o", "ₒ", "o", "ᵒ", "o",
+		"∘", "o", "○", "o", "◦", "o",
+	)
 )
 
 // ObfuscatedAmountReason 是消息里用字母 o 冒充 0 时写入封禁原因的句子。昵称和简介不使用这条。
 const ObfuscatedAmountReason = "金额用字母o代替0"
 
-// ObfuscatedAmount 找出用字母 o/O 冒充数字 0 的金额。纯数字如 1000 不算。
-// 必须数字开头，所以 O2O 这种词不会命中。
+// ObfuscatedAmount 找出数字和字母 o 混在一起的一段。纯数字如 1000、00、2000 不算。
+// 只看消息正文。顺序不限，99oo、9ooo、99o、1o0 都算。
 func ObfuscatedAmount(text string) string {
 	if text == "" {
 		return ""
 	}
-	text = norm.NFKC.String(text)
+	text = strings.ToLower(obfuscatedOReplacer.Replace(norm.NFKC.String(text)))
 	for _, tok := range obfuscatedAmountRe.FindAllString(text, -1) {
 		if obfuscatedAmountToken(tok) {
 			return tok
@@ -37,21 +44,23 @@ func ObfuscatedAmount(text string) string {
 }
 
 func obfuscatedAmountToken(tok string) bool {
-	if len(tok) < 2 || tok[0] < '0' || tok[0] > '9' {
+	if len(tok) < 2 {
 		return false
 	}
+	hasDigit := false
 	hasO := false
 	for i := 0; i < len(tok); i++ {
 		switch tok[i] {
-		case 'o', 'O':
+		case 'o':
 			hasO = true
 		default:
 			if tok[i] < '0' || tok[i] > '9' {
 				return false
 			}
+			hasDigit = true
 		}
 	}
-	return hasO
+	return hasDigit && hasO
 }
 
 func t2sConverter() *opencc.OpenCC {

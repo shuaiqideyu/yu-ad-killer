@@ -68,13 +68,13 @@ func TestMatchKeywordOrderedWildcard(t *testing.T) {
 }
 
 func TestObfuscatedAmount(t *testing.T) {
-	hits := []string{"1ooo", "1OOO", "1o0o", "赚1ooo元", "一天１ｏｏｏ", "5o0"}
+	hits := []string{"1ooo", "1OOO", "1o0o", "9ooo", "99o", "1o0", "99oo", "o99", "赚1ooo元", "一天１ｏｏｏ", "5o0", "支付宝微信来收钱 1小时搞 99oo", "99\u043e\u043e"}
 	for _, s := range hits {
 		if ObfuscatedAmount(s) == "" {
 			t.Fatalf("%q 应命中", s)
 		}
 	}
-	misses := []string{"1000", "１０００", "ooo", "O2O", "o2", "hello", "1", "room1000", ""}
+	misses := []string{"1000", "00", "2000", "１０００", "ooo", "hello", "1", "room1000", ""}
 	for _, s := range misses {
 		if got := ObfuscatedAmount(s); got != "" {
 			t.Fatalf("%q 不应命中，得到 %q", s, got)
