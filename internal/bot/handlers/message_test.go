@@ -338,6 +338,16 @@ func TestDuplicateWhitelistMatchSemantics(t *testing.T) {
 	}
 }
 
+func TestMatchingBuiltinRules(t *testing.T) {
+	hits := matchingBuiltinRules("连发")
+	if len(hits) != 1 || hits[0].name != "换号连发同一条广告" {
+		t.Fatalf("连发 = %#v", hits)
+	}
+	if len(matchingBuiltinRules("没有这种词")) != 0 {
+		t.Fatal("无关查询不应命中自动规则")
+	}
+}
+
 func TestKeywordSearchCallback(t *testing.T) {
 	if keywordSearchCallback(2, "yu") == "" {
 		t.Fatal("短查询应能翻页")

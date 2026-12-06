@@ -1732,6 +1732,27 @@ func (h *Handler) handleKeywordSearch(message *telego.Message, args []string) {
 
 const keywordSearchPageSize = 8
 
+type builtinRule struct {
+	name string
+	note string
+}
+
+// 这些会写进封禁原因，但不是词表里的关键词，/so 要能查到。
+var builtinRules = []builtinRule{
+	{"换号连发同一条广告", "两个号在一分钟内发同一段不少于 16 个字的消息。不是关键词，不能删除。"},
+	{"金额用字母o代替0", "只查消息。1ooo、1OOO、1o0o 会拉黑，纯数字 1000 不会。不是关键词，不能删除。"},
+}
+
+func matchingBuiltinRules(query string) []builtinRule {
+	var hits []builtinRule
+	for _, rule := range builtinRules {
+		if utils.KeywordContains(rule.name, query) {
+			hits = append(hits, rule)
+		}
+	}
+	return hits
+}
+
 func keywordSearchLabel(t models.KeywordType) string {
 	switch t {
 	case models.KeywordTypeName:
@@ -1816,8 +1837,16 @@ func (h *Handler) renderKeywordSearch(chatID int64, messageID int, query string,
 	}
 	text := fmt.Sprintf("查找 <code>%s</code>\n", htmlEscape(query))
 	var keyboard *telego.InlineKeyboardMarkup
+	if rules := matchingBuiltinRules(query); len(rules) > 0 {
+		for _, rule := range rules {
+			text += fmt.Sprintf("\n<b>自动规则</b> <code>%s</code>\n%s", htmlEscape(rule.name), htmlEscape(rule.note))
+		}
+		text += "\n"
+	}
 	if len(hits) == 0 {
-		text += "没有这条关键词"
+		if !strings.Contains(text, "自动规则") {
+			text += "没有这条关键词"
+		}
 	} else {
 		totalPages := (len(hits) + keywordSearchPageSize - 1) / keywordSearchPageSize
 		if page > totalPages {

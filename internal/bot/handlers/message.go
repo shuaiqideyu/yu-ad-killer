@@ -256,8 +256,7 @@ func (h *Handler) HandleMessage(message *telego.Message) {
 	log.Printf("[处理器] 用户 %d 违规: 类型=%s, 原因=%s", message.From.ID, banType, reason)
 
 	var keyword, messageText string
-	if banType != "external_reply" {
-		// 提取关键词
+	if banType != "external_reply" && reason != utils.ObfuscatedAmountReason {
 		if len(reason) > 0 {
 			keyword = reason
 		}
@@ -874,7 +873,7 @@ func (h *Handler) checkCopiedAd(message *telego.Message) bool {
 		seen[msg.UserID] = struct{}{}
 		if err := h.banService.BanUser(
 			message.Chat.ID, msg.UserID, models.BanTypeMsg,
-			"换号连发同一条广告", "换号连发同一条广告", text, 0, msg.MessageID, false,
+			"换号连发同一条广告", "", text, 0, msg.MessageID, false,
 		); err != nil {
 			log.Printf("[广告检测] 连发广告拉黑失败: chat=%d user=%d err=%v", message.Chat.ID, msg.UserID, err)
 		}
