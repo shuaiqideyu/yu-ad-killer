@@ -97,9 +97,17 @@ func NewRuntime(cfg *config.Config, registry *Registry, opts RuntimeOptions) (*B
 		return nil, fmt.Errorf("getMe 失败,token 可能无效: %w", err)
 	}
 
-	db, err := database.InitSQLiteWithOptions(opts.DBPath, database.InitOptions{IsMain: opts.IsMain})
+	if strings.TrimSpace(cfg.Database.DSN) == "" {
+		return nil, fmt.Errorf("缺少 DATABASE_URL")
+	}
+	if opts.IsMain {
+		if err := database.ImportSQLiteOnce(cfg.Database.DSN, opts.DBPath, cfg.Database.CloneDir, me.ID); err != nil {
+			return nil, fmt.Errorf("导入旧库失败: %w", err)
+		}
+	}
+	db, err := database.OpenBot(cfg.Database.DSN, me.ID)
 	if err != nil {
-		return nil, fmt.Errorf("初始化 SQLite 失败: %w", err)
+		return nil, fmt.Errorf("初始化 PostgreSQL 失败: %w", err)
 	}
 
 	cachePrefix := opts.CachePrefix
@@ -639,21 +647,7 @@ func (r *BotRuntime) syncDataFromMain() {
 		return
 	}
 
-	keywords, err := mainRT.KeywordSvc.GetAllKeywords()
-	if err != nil {
-		log.Printf("[同步] 获取主 Bot 关键词失败: %v", err)
-	} else {
-		synced := 0
-		for _, kw := range keywords {
-			if err := r.KeywordSvc.AddKeyword(models.KeywordType(kw.Type), kw.Word, kw.CreatedBy); err != nil {
-				log.Printf("[同步] 同步关键词到 @%s 失败: type=%s word=%s err=%v",
-					r.BotUsername, kw.Type, kw.Word, err)
-			} else {
-				synced++
-			}
-		}
-		log.Printf("[同步] @%s 从主 Bot 同步了 %d/%d 个关键词", r.BotUsername, synced, len(keywords))
-	}
+	log.Printf("[同步] @%s 使用共享词库，不再复制关键词", r.BotUsername)
 
 	if mainRT.WhitelistSvc == nil || r.WhitelistSvc == nil {
 		return

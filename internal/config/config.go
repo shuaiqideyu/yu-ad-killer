@@ -22,8 +22,9 @@ type BotConfig struct {
 }
 
 type DatabaseConfig struct {
-	Path     string // 主 Bot SQLite 文件路径
-	CloneDir string // 克隆 Bot SQLite 文件存放目录
+	DSN      string // PostgreSQL 连接串，只放在 .env
+	Path     string // 旧 SQLite 文件，只在第一次导入时读取
+	CloneDir string // 旧克隆 SQLite 目录，只在第一次导入时读取
 }
 
 type AppConfig struct {
@@ -101,6 +102,7 @@ func Load() (*Config, error) {
 			WorkGroupID: workGroupID,
 		},
 		Database: DatabaseConfig{
+			DSN:      os.Getenv("DATABASE_URL"),
 			Path:     dbPath,
 			CloneDir: cloneDir,
 		},

@@ -55,7 +55,7 @@ func (s *KeywordService) AddKeyword(keywordType models.KeywordType, keyword stri
 	}
 
 	if existing != nil {
-		log.Printf("[关键词服务] 关键词已存在,跳过插入: 类型=%s, 关键词=%s 已有=%s", keywordType, keyword, existing.Word)
+		s.rememberKeyword(keywordType, existing.Word)
 		return nil
 	}
 
@@ -63,18 +63,25 @@ func (s *KeywordService) AddKeyword(keywordType models.KeywordType, keyword stri
 		return fmt.Errorf("添加关键词到数据库失败: %w", err)
 	}
 
+	s.rememberKeyword(keywordType, keyword)
+
+	log.Printf("[关键词服务] 关键词已添加: 类型=%s, 关键词=%s", keywordType, keyword)
+	return nil
+}
+
+func (s *KeywordService) rememberKeyword(keywordType models.KeywordType, keyword string) {
+	if s.cache == nil {
+		return
+	}
 	if keywordType == models.KeywordTypeDupWhite {
 		if err := s.cache.AddDuplicateWhitelistKeyword(keyword); err != nil {
 			log.Printf("[关键词服务] 添加白名单关键词到缓存失败: %v", err)
 		}
-	} else {
-		if err := s.cache.AddKeyword(string(keywordType), keyword); err != nil {
-			log.Printf("[关键词服务] 添加关键词到缓存失败: %v", err)
-		}
+		return
 	}
-
-	log.Printf("[关键词服务] 关键词已添加: 类型=%s, 关键词=%s", keywordType, keyword)
-	return nil
+	if err := s.cache.AddKeyword(string(keywordType), keyword); err != nil {
+		log.Printf("[关键词服务] 添加关键词到缓存失败: %v", err)
+	}
 }
 
 func (s *KeywordService) findEquivalentKeyword(keywordType models.KeywordType, keyword string) (*models.Keyword, error) {

@@ -17,8 +17,8 @@ const (
 // Keyword 关键词模型
 type Keyword struct {
 	ID        int64     `gorm:"primaryKey;autoIncrement;column:id"`
-	Type      BanType   `gorm:"column:type;not null;size:20"`
-	Word      string    `gorm:"column:keyword;not null;size:500"`
+	Type      BanType   `gorm:"column:type;type:text;not null;uniqueIndex:uk_keywords_type_word"`
+	Word      string    `gorm:"column:keyword;type:text;not null;uniqueIndex:uk_keywords_type_word"`
 	CreatedBy int64     `gorm:"column:created_by"`
 	CreatedAt time.Time `gorm:"column:created_at;autoCreateTime"`
 

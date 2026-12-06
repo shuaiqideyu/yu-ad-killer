@@ -2,7 +2,7 @@
 
 Telegram 群广告治理机器人。协议号会换邀请链接，哈希变了，群还是那一个。普通关键词对不上这种广告。这个机器人把链接打开，只拿群名来比。
 
-存储是 SQLite。缓存只在进程内存里。主机器人和每个克隆机器人各用各的库，关键词、白名单和管理员不串。
+存储是本机 PostgreSQL。缓存只在进程内存里。关键词所有机器人共用一份。封禁、白名单、管理员和工作群仍按机器人分开。
 
 ## 运行
 
@@ -22,8 +22,9 @@ go build -o chavipbot ./cmd/bot
 | `BOT_TOKEN` | 主机器人令牌 |
 | `BOT_ADMIN_ID` | 作者的 Telegram 用户 ID，全局超管 |
 | `BOT_WORK_GROUP_ID` | 可选。不填就在面板里绑定工作群 |
-| `SQLITE_PATH` | 主库，默认 `data/chavipbot.db` |
-| `CLONE_DB_DIR` | 克隆库目录，默认 `data/clones` |
+| `DATABASE_URL` | 本机 PostgreSQL。词库共用，其余数据按机器人分开 |
+| `SQLITE_PATH` | 旧库，只在第一次导入时读取 |
+| `CLONE_DB_DIR` | 旧克隆库目录，只在第一次导入时读取 |
 
 ## 命令
 
