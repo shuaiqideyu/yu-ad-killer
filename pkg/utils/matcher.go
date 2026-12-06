@@ -18,7 +18,7 @@ var (
 	obfuscatedAmountRe = regexp.MustCompile(`[0-9oO]+`)
 )
 
-// ObfuscatedAmountReason 是金额里用字母 o 冒充 0 时写入封禁原因的句子。
+// ObfuscatedAmountReason 是消息里用字母 o 冒充 0 时写入封禁原因的句子。昵称和简介不使用这条。
 const ObfuscatedAmountReason = "金额用字母o代替0"
 
 // ObfuscatedAmount 找出用字母 o/O 冒充数字 0 的金额。纯数字如 1000 不算。

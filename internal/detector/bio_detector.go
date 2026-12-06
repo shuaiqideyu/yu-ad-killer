@@ -59,10 +59,6 @@ func (d *BioDetector) check(message *telego.Message, forceRefresh bool) (bool, s
 		}
 	}
 
-	if utils.ObfuscatedAmount(currentBio) != "" || utils.ObfuscatedAmount(extras) != "" {
-		log.Printf("[BioDetector] 匹配: ID=%d | 关键词=%s", userID, utils.ObfuscatedAmountReason)
-		return true, "bio", utils.ObfuscatedAmountReason, nil
-	}
 	if matched, keyword := matchBioText(currentBio, nil); matched {
 		log.Printf("[BioDetector] 匹配: ID=%d | 关键词=%s", userID, keyword)
 		return true, "bio", keyword, nil

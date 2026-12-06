@@ -130,9 +130,6 @@ func (d *NameDetector) Check(message *telego.Message) (bool, string, error) {
 	if checkText == "" {
 		return false, "", nil
 	}
-	if utils.ObfuscatedAmount(checkText) != "" {
-		return true, utils.ObfuscatedAmountReason, nil
-	}
 	if d.cache == nil {
 		return false, "", nil
 	}

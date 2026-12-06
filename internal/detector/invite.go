@@ -253,10 +253,6 @@ func matchInviteKeyword(c *cache.CacheService, resolver *InviteResolver, blobs .
 		if !ok || title == "" {
 			continue
 		}
-		if utils.ObfuscatedAmount(title) != "" {
-			log.Printf("[群名链接] 命中 keyword=%s title=%s", utils.ObfuscatedAmountReason, title)
-			return true, utils.ObfuscatedAmountReason
-		}
 		if hit, keyword := c.MatchKeyword(string(models.KeywordTypeInvite), title); hit {
 			log.Printf("[群名链接] 命中 keyword=%s title=%s", keyword, title)
 			return true, keyword
