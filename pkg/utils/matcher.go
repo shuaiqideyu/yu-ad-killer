@@ -2,6 +2,7 @@ package utils
 
 import (
 	"log"
+	"regexp"
 	"strings"
 	"sync"
 
@@ -13,7 +14,45 @@ var (
 	t2sOnce          sync.Once
 	t2s              *opencc.OpenCC
 	keywordFoldCache sync.Map
+	// 连续的数字和字母 o/O。广告用 o 代替 0，例如 1ooo、1OOO、1o0o。
+	obfuscatedAmountRe = regexp.MustCompile(`[0-9oO]+`)
 )
+
+// ObfuscatedAmountReason 是金额里用字母 o 冒充 0 时写入封禁原因的句子。
+const ObfuscatedAmountReason = "金额用字母o代替0"
+
+// ObfuscatedAmount 找出用字母 o/O 冒充数字 0 的金额。纯数字如 1000 不算。
+// 必须数字开头，所以 O2O 这种词不会命中。
+func ObfuscatedAmount(text string) string {
+	if text == "" {
+		return ""
+	}
+	text = norm.NFKC.String(text)
+	for _, tok := range obfuscatedAmountRe.FindAllString(text, -1) {
+		if obfuscatedAmountToken(tok) {
+			return tok
+		}
+	}
+	return ""
+}
+
+func obfuscatedAmountToken(tok string) bool {
+	if len(tok) < 2 || tok[0] < '0' || tok[0] > '9' {
+		return false
+	}
+	hasO := false
+	for i := 0; i < len(tok); i++ {
+		switch tok[i] {
+		case 'o', 'O':
+			hasO = true
+		default:
+			if tok[i] < '0' || tok[i] > '9' {
+				return false
+			}
+		}
+	}
+	return hasO
+}
 
 func t2sConverter() *opencc.OpenCC {
 	t2sOnce.Do(func() {

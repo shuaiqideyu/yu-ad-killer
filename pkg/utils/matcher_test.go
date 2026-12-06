@@ -67,6 +67,21 @@ func TestMatchKeywordOrderedWildcard(t *testing.T) {
 	}
 }
 
+func TestObfuscatedAmount(t *testing.T) {
+	hits := []string{"1ooo", "1OOO", "1o0o", "赚1ooo元", "一天１ｏｏｏ", "5o0"}
+	for _, s := range hits {
+		if ObfuscatedAmount(s) == "" {
+			t.Fatalf("%q 应命中", s)
+		}
+	}
+	misses := []string{"1000", "１０００", "ooo", "O2O", "o2", "hello", "1", "room1000", ""}
+	for _, s := range misses {
+		if got := ObfuscatedAmount(s); got != "" {
+			t.Fatalf("%q 不应命中，得到 %q", s, got)
+		}
+	}
+}
+
 func TestKeywordContains(t *testing.T) {
 	if !KeywordContains("YUUU", "yu") || !KeywordContains("廣告群", "广告") {
 		t.Fatal("应忽略大小写和简繁")

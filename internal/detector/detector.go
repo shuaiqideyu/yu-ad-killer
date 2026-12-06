@@ -130,7 +130,9 @@ func (d *NameDetector) Check(message *telego.Message) (bool, string, error) {
 	if checkText == "" {
 		return false, "", nil
 	}
-
+	if utils.ObfuscatedAmount(checkText) != "" {
+		return true, utils.ObfuscatedAmountReason, nil
+	}
 	if d.cache == nil {
 		return false, "", nil
 	}
@@ -156,6 +158,9 @@ func (d *MessageDetector) Check(message *telego.Message) (bool, string, string, 
 			text = message.Caption
 		}
 	}
+	if tok := utils.ObfuscatedAmount(text); tok != "" {
+		return true, string(models.BanTypeMsg), utils.ObfuscatedAmountReason, nil
+	}
 	if d.cache == nil {
 		return false, "", "", nil
 	}
@@ -170,7 +175,13 @@ func (d *MessageDetector) Check(message *telego.Message) (bool, string, string, 
 
 func (d *MessageDetector) matchPlain(text string) (bool, string, string) {
 	text = strings.TrimSpace(text)
-	if d == nil || d.cache == nil || text == "" {
+	if text == "" {
+		return false, "", ""
+	}
+	if utils.ObfuscatedAmount(text) != "" {
+		return true, string(models.BanTypeMsg), utils.ObfuscatedAmountReason
+	}
+	if d == nil || d.cache == nil {
 		return false, "", ""
 	}
 	if matched, keyword := d.cache.MatchKeyword("msg", text); matched {
