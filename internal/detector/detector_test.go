@@ -105,3 +105,38 @@ func TestMatchTextsUsesMessageKeyword(t *testing.T) {
 		t.Fatalf("正文未命中时应放过, hit=%v err=%v", hit, err)
 	}
 }
+
+func TestQuoteOfForwardedChannelWithText(t *testing.T) {
+	d := NewExternalReplyDetector()
+	hit, reason, err := d.Check(&telego.Message{
+		Text: "洗密一天一万来干",
+		ReplyToMessage: &telego.Message{
+			ForwardOrigin: &telego.MessageOriginChannel{
+				Chat: telego.Chat{ID: -1001, Type: telego.ChatTypeChannel, Title: "做单客服"},
+			},
+		},
+	})
+	if err != nil || !hit || reason != "回复频道消息并附带文字" {
+		t.Fatalf("引用频道转发 = %v %q err=%v", hit, reason, err)
+	}
+
+	hit, _, err = d.Check(&telego.Message{
+		Text: "大2",
+		ReplyToMessage: &telego.Message{
+			IsAutomaticForward: true,
+			ForwardOrigin:      &telego.MessageOriginChannel{Chat: telego.Chat{Type: telego.ChatTypeChannel}},
+		},
+	})
+	if err != nil || hit {
+		t.Fatalf("讨论组跟评不应拉黑 hit=%v err=%v", hit, err)
+	}
+
+	hit, _, err = d.Check(&telego.Message{
+		ReplyToMessage: &telego.Message{
+			ForwardOrigin: &telego.MessageOriginChannel{Chat: telego.Chat{Type: telego.ChatTypeChannel}},
+		},
+	})
+	if err != nil || hit {
+		t.Fatalf("没有自己写的字不应拉黑 hit=%v err=%v", hit, err)
+	}
+}

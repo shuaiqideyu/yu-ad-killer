@@ -190,7 +190,9 @@ func (d *MessageDetector) matchPlain(text string) (bool, string, string) {
 	return false, "", ""
 }
 
-// ExternalReplyDetector 频道回复检测器
+// ExternalReplyDetector 频道回复检测器。
+// 直接回复别的频道，或者引用群里一条从频道转发来的消息，再自己写字，都算。
+// 关联频道同步到讨论组的帖不算，下面的正常跟评不拉黑。
 type ExternalReplyDetector struct{}
 
 func NewExternalReplyDetector() *ExternalReplyDetector {
@@ -198,19 +200,27 @@ func NewExternalReplyDetector() *ExternalReplyDetector {
 }
 
 func (d *ExternalReplyDetector) Check(message *telego.Message) (bool, string, error) {
-	if message.ExternalReply == nil || message.ExternalReply.Origin == nil {
+	if message == nil || (message.Text == "" && message.Caption == "") {
 		return false, "", nil
 	}
-
-	channelOrigin, ok := message.ExternalReply.Origin.(*telego.MessageOriginChannel)
-	if !ok || channelOrigin == nil {
+	if !repliesToForwardedChannel(message) {
 		return false, "", nil
 	}
-
-	hasText := message.Text != "" || message.Caption != ""
-	if !hasText {
-		return false, "", nil
-	}
-
 	return true, "回复频道消息并附带文字", nil
+}
+
+func repliesToForwardedChannel(message *telego.Message) bool {
+	if message.ExternalReply != nil && isChannelOrigin(message.ExternalReply.Origin) {
+		return true
+	}
+	reply := message.ReplyToMessage
+	if reply == nil || reply.IsAutomaticForward {
+		return false
+	}
+	return isChannelOrigin(reply.ForwardOrigin)
+}
+
+func isChannelOrigin(origin telego.MessageOrigin) bool {
+	channel, ok := origin.(*telego.MessageOriginChannel)
+	return ok && channel != nil
 }
