@@ -1739,7 +1739,7 @@ type builtinRule struct {
 
 // 这些会写进封禁原因，但不是词表里的关键词，/so 要能查到。
 var builtinRules = []builtinRule{
-	{"金额用字母o代替0", "只查消息。1ooo、1OOO、1o0o 会拉黑，纯数字 1000 不会。不是关键词，不能删除。"},
+	{"金额用字母o代替0", "只查消息，而且要有中文。搞 99oo、一天 1o0o 会拉黑。没有中文的串和纯数字 1000 不会。不是关键词，不能删除。"},
 }
 
 func matchingBuiltinRules(query string) []builtinRule {

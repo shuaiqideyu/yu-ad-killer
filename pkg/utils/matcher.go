@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"unicode"
 
 	"github.com/longbridgeapp/opencc"
 	"golang.org/x/text/unicode/norm"
@@ -29,12 +30,17 @@ var (
 const ObfuscatedAmountReason = "金额用字母o代替0"
 
 // ObfuscatedAmount 找出数字和字母 o 混在一起的一段。纯数字如 1000、00、2000 不算。
+// 消息里还要有中文。没有中文的串，例如兑换码里夹了 o 和数字，不算。
 // 只看消息正文。顺序不限，99oo、9ooo、99o、1o0 都算。
 func ObfuscatedAmount(text string) string {
 	if text == "" {
 		return ""
 	}
-	text = strings.ToLower(obfuscatedOReplacer.Replace(norm.NFKC.String(text)))
+	folded := norm.NFKC.String(text)
+	if !containsHan(folded) {
+		return ""
+	}
+	text = strings.ToLower(obfuscatedOReplacer.Replace(folded))
 	for _, tok := range obfuscatedAmountRe.FindAllString(text, -1) {
 		if obfuscatedAmountToken(tok) {
 			return tok
@@ -61,6 +67,15 @@ func obfuscatedAmountToken(tok string) bool {
 		}
 	}
 	return hasDigit && hasO
+}
+
+func containsHan(text string) bool {
+	for _, r := range text {
+		if unicode.Is(unicode.Han, r) {
+			return true
+		}
+	}
+	return false
 }
 
 func t2sConverter() *opencc.OpenCC {

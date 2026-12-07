@@ -87,6 +87,10 @@ func TestMessageObfuscatedAmount(t *testing.T) {
 	if err != nil || hit {
 		t.Fatalf("1000 不应拉黑 hit=%v err=%v", hit, err)
 	}
+	hit, _, _, err = d.Check(&telego.Message{Text: "TTKo1fRX7shQH4P59JKcQQ5RMBJzMV4W7dw"})
+	if err != nil || hit {
+		t.Fatalf("没有中文的串不应拉黑 hit=%v err=%v", hit, err)
+	}
 }
 
 func TestMatchTextsUsesMessageKeyword(t *testing.T) {
