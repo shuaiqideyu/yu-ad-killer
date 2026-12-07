@@ -2,10 +2,8 @@ package utils
 
 import (
 	"log"
-	"regexp"
 	"strings"
 	"sync"
-	"unicode"
 
 	"github.com/longbridgeapp/opencc"
 	"golang.org/x/text/unicode/norm"
@@ -15,68 +13,7 @@ var (
 	t2sOnce          sync.Once
 	t2s              *opencc.OpenCC
 	keywordFoldCache sync.Map
-	// 连续的数字和字母 o。广告把 0 写成 o，例如 99oo、9ooo、99o、1o0。
-	obfuscatedAmountRe = regexp.MustCompile(`[0-9o]+`)
-	// 长得像 o、但不是拉丁字母的字符，先折成 o。全角由 NFKC 处理。
-	obfuscatedOReplacer = strings.NewReplacer(
-		"о", "o", "О", "o", // 西里尔
-		"ο", "o", "Ο", "o", // 希腊
-		"ᴏ", "o", "ₒ", "o", "ᵒ", "o",
-		"∘", "o", "○", "o", "◦", "o",
-	)
 )
-
-// ObfuscatedAmountReason 是消息里用字母 o 冒充 0 时写入封禁原因的句子。昵称和简介不使用这条。
-const ObfuscatedAmountReason = "金额用字母o代替0"
-
-// ObfuscatedAmount 找出数字和字母 o 混在一起的一段。纯数字如 1000、00、2000 不算。
-// 消息里还要有中文。没有中文的串，例如兑换码里夹了 o 和数字，不算。
-// 只看消息正文。顺序不限，99oo、9ooo、99o、1o0 都算。
-func ObfuscatedAmount(text string) string {
-	if text == "" {
-		return ""
-	}
-	folded := norm.NFKC.String(text)
-	if !containsHan(folded) {
-		return ""
-	}
-	text = strings.ToLower(obfuscatedOReplacer.Replace(folded))
-	for _, tok := range obfuscatedAmountRe.FindAllString(text, -1) {
-		if obfuscatedAmountToken(tok) {
-			return tok
-		}
-	}
-	return ""
-}
-
-func obfuscatedAmountToken(tok string) bool {
-	if len(tok) < 2 {
-		return false
-	}
-	hasDigit := false
-	hasO := false
-	for i := 0; i < len(tok); i++ {
-		switch tok[i] {
-		case 'o':
-			hasO = true
-		default:
-			if tok[i] < '0' || tok[i] > '9' {
-				return false
-			}
-			hasDigit = true
-		}
-	}
-	return hasDigit && hasO
-}
-
-func containsHan(text string) bool {
-	for _, r := range text {
-		if unicode.Is(unicode.Han, r) {
-			return true
-		}
-	}
-	return false
-}
 
 func t2sConverter() *opencc.OpenCC {
 	t2sOnce.Do(func() {

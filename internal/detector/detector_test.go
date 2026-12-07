@@ -77,22 +77,6 @@ func TestNameDetectorRussianName(t *testing.T) {
 	}
 }
 
-func TestMessageObfuscatedAmount(t *testing.T) {
-	d := NewMessageDetector(nil)
-	hit, banType, reason, err := d.Check(&telego.Message{Text: "日赚1o0o"})
-	if err != nil || !hit || banType != string(models.BanTypeMsg) || reason != "金额用字母o代替0" {
-		t.Fatalf("1o0o = %v %s %s err=%v", hit, banType, reason, err)
-	}
-	hit, _, _, err = d.Check(&telego.Message{Text: "日赚1000"})
-	if err != nil || hit {
-		t.Fatalf("1000 不应拉黑 hit=%v err=%v", hit, err)
-	}
-	hit, _, _, err = d.Check(&telego.Message{Text: "TTKo1fRX7shQH4P59JKcQQ5RMBJzMV4W7dw"})
-	if err != nil || hit {
-		t.Fatalf("没有中文的串不应拉黑 hit=%v err=%v", hit, err)
-	}
-}
-
 func TestMatchTextsUsesMessageKeyword(t *testing.T) {
 	c := cache.NewCacheService("quote")
 	if err := c.AddKeyword(string(models.KeywordTypeMsg), "赌博料子"); err != nil {

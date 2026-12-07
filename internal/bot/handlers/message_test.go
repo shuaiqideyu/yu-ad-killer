@@ -341,9 +341,8 @@ func TestDuplicateWhitelistMatchSemantics(t *testing.T) {
 }
 
 func TestMatchingBuiltinRules(t *testing.T) {
-	hits := matchingBuiltinRules("字母o")
-	if len(hits) != 1 || hits[0].name != "金额用字母o代替0" {
-		t.Fatalf("字母o = %#v", hits)
+	if len(matchingBuiltinRules("字母o")) != 0 {
+		t.Fatal("字母 o 冒充 0 已不再是自动规则")
 	}
 	if len(matchingBuiltinRules("没有这种词")) != 0 {
 		t.Fatal("无关查询不应命中自动规则")

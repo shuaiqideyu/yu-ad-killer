@@ -246,10 +246,8 @@ func (h *Handler) HandleMessage(message *telego.Message) {
 	log.Printf("[处理器] 用户 %d 违规: 类型=%s, 原因=%s", message.From.ID, banType, reason)
 
 	var keyword, messageText string
-	if banType != "external_reply" && reason != utils.ObfuscatedAmountReason {
-		if len(reason) > 0 {
-			keyword = reason
-		}
+	if banType != "external_reply" && len(reason) > 0 {
+		keyword = reason
 	}
 	messageText = message.Text
 	if messageText == "" {
