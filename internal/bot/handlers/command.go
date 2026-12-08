@@ -307,7 +307,7 @@ func (h *Handler) handleKickCommand(message *telego.Message, args []string) {
 		return
 	}
 
-	if err := h.kickUserFromChat(message.Chat.ID, target.ID, "/t"); err != nil {
+	if err := h.kickUserFromChat(message.Chat.ID, target.ID, "/t", false); err != nil {
 		log.Printf("[处理器] /t 踢人失败: target=%s err=%v", target.DisplayName, err)
 		h.notifySvc.SendMessage(message.Chat.ID, fmt.Sprintf("❌ 踢出失败: %s\n%s", target.DisplayName, friendlyTelegramError(err)))
 		return

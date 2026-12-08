@@ -207,6 +207,13 @@ func (h *Handler) HandleMessage(message *telego.Message) {
 		return
 	}
 
+	// 短消息被编辑拉长：超过原文 10 倍只踢出，并清掉他在这个群的全部消息，不拉黑。
+	// 没超过的编辑继续往下，关键词命中仍拉黑。
+	if h.kickIfInflatedEdit(message) {
+		return
+	}
+	h.rememberMessageBody(message)
+
 	// 跳过命令消息
 	if message.Text != "" && message.Text[0] == '/' {
 		return
@@ -1032,7 +1039,7 @@ func (h *Handler) handleSpoilerMessage(message *telego.Message) bool {
 	}
 
 	// 先踢后删: 踢成功才动消息,避免管理员被误删 spoiler 内容
-	if err := h.kickUserFromChat(chatID, userID, "遮掩格式"); err != nil {
+	if err := h.kickUserFromChat(chatID, userID, "遮掩格式", false); err != nil {
 		if isUserAdminAPIError(err) {
 			// Telegram 直接告诉我们目标是管理员,缓存马上自愈,防止后续 spoiler 重复触发
 			h.cache.AddChatAdmin(chatID, userID)
@@ -1179,7 +1186,7 @@ func (h *Handler) handleGuestBotMessage(message *telego.Message) bool {
 		if h.isChatTelegramAdminUser(&message.Chat, caller.ID) {
 			log.Printf("[GuestBot] 召唤者是群管理员,跳过踢出 chat=%d caller=%d", message.Chat.ID, caller.ID)
 		} else {
-			if err := h.kickUserFromChat(message.Chat.ID, caller.ID, "GuestBot"); err != nil {
+			if err := h.kickUserFromChat(message.Chat.ID, caller.ID, "GuestBot", false); err != nil {
 				log.Printf("[GuestBot] 踢出召唤者失败 chat=%d caller=%d err=%v",
 					message.Chat.ID, caller.ID, err)
 			} else {

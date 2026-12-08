@@ -81,6 +81,10 @@ type Handler struct {
 	forwardBursts  map[userChatKey][]forwardBurstHit
 	forwardBurstMu sync.Mutex
 
+	// 原文长度。编辑后拿来和这一版比，判断有没有被拉长到 10 倍以上。
+	messageBodies map[messageBodyKey]messageBodyBaseline
+	messageBodyMu sync.Mutex
+
 	// 每个群的管理员全量名单只拉一次。同一群并发消息合成一次请求。
 	adminFlight singleflight.Group
 	adminCool   map[int64]time.Time
@@ -161,6 +165,7 @@ func NewHandler(
 		userConsecutiveState: make(map[userChatKey]userConsecutiveMessages),
 		recentJoins:          make(map[userChatKey]time.Time),
 		forwardBursts:        make(map[userChatKey][]forwardBurstHit),
+		messageBodies:        make(map[messageBodyKey]messageBodyBaseline),
 		adminCool:            make(map[int64]time.Time),
 		moderationNotices:    make(map[noticeKey]moderationNotice),
 		stopCh:               make(chan struct{}),
@@ -172,6 +177,7 @@ func NewHandler(
 	go h.cleanUserDuplicateMessages()
 	go h.cleanRecentJoins()
 	go h.cleanForwardBursts()
+	go h.cleanMessageBodies()
 	go h.cleanModerationNotices()
 
 	return h
@@ -384,11 +390,13 @@ func adminFetchPause(err error) time.Duration {
 
 // kickUserFromChat "只踢不封禁": BanChatMember 立即 UnbanChatMember,目标失去本次群成员身份,但仍可被重新邀请/加入。
 // 不写 ban_record, 不影响用户在其他群的状态。
+// revokeMessages 为真时，由 Telegram 清掉该用户在这个群里的全部消息。
 // scene 用于日志区分场景(例如 "guest bot 召唤" / "spoiler 遮掩")。
-func (h *Handler) kickUserFromChat(chatID, userID int64, scene string) error {
+func (h *Handler) kickUserFromChat(chatID, userID int64, scene string, revokeMessages bool) error {
 	if err := h.bot.BanChatMember(context.Background(), &telego.BanChatMemberParams{
-		ChatID: tu.ID(chatID),
-		UserID: userID,
+		ChatID:         tu.ID(chatID),
+		UserID:         userID,
+		RevokeMessages: revokeMessages,
 	}); err != nil {
 		log.Printf("[%s] 踢出 BanChatMember 失败 chat=%d user=%d err=%v", scene, chatID, userID, err)
 		return err
