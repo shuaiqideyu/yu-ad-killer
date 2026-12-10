@@ -253,7 +253,7 @@ func (h *Handler) HandleMessage(message *telego.Message) {
 	log.Printf("[处理器] 用户 %d 违规: 类型=%s, 原因=%s", message.From.ID, banType, reason)
 
 	var keyword, messageText string
-	if banType != "external_reply" && len(reason) > 0 {
+	if len(reason) > 0 {
 		keyword = reason
 	}
 	messageText = message.Text
@@ -422,7 +422,7 @@ func (h *Handler) checkJoinedMember(chat telego.Chat, member telego.User, joinMs
 		return
 	}
 
-	// 仅含 From 的消息: CheckAll 在无文本/无频道回复时只执行昵称+简介检测
+	// 仅含 From 的消息: 没有正文时只执行昵称和简介检测
 	// 进群强制刷新简介,避免短时缓存挡住刚改简介的广告号
 	probe := &telego.Message{From: &member, Chat: chat}
 	violated, banType, reason, err := h.detector.CheckAllFreshBio(probe)
